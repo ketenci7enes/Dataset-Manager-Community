@@ -1,6 +1,6 @@
 use crate::formats::unified::{UnifiedDataset, UnifiedImage, UnifiedAnnotation, Category, BBox, DatasetInfo};
 use crate::types::DetectedFormat;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,6 @@ struct VocAnnotation {
 struct VocSize {
     width: u32,
     height: u32,
-    depth: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,7 +105,7 @@ pub fn parse_voc_dataset(root: &Path, annotations_dir: &str, _emit_progress: boo
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("xml") {
+        if !entry.file_type().is_file() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xml")) {
             continue;
         }
 
@@ -305,4 +304,24 @@ fn generate_color(index: usize) -> String {
         "#EC4899", "#06B6D4", "#84CC16", "#F97316", "#6366F1",
     ];
     colors[index % colors.len()].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_uppercase_xml_without_optional_depth() {
+        let root = std::env::temp_dir().join(format!("dm_voc_{}", uuid::Uuid::new_v4()));
+        let dir = root.join("Annotations");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("a.XML"),
+            "<annotation><filename>a.jpg</filename><size><width>20</width><height>10</height></size></annotation>",
+        ).unwrap();
+        let ds = parse_voc_dataset(&root, &dir.to_string_lossy(), false).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(ds.images.len(), 1);
+        assert_eq!((ds.images[0].width, ds.images[0].height), (20, 10));
+    }
 }

@@ -1,8 +1,8 @@
-use crate::formats::unified::{format_ultralytics_yaml, infer_kpt_shape, infer_task_type, UnifiedDataset, UnifiedImage, UnifiedAnnotation, Category, DatasetInfo};
+use crate::formats::unified::{format_ultralytics_yaml, infer_kpt_shape, infer_task_type, UnifiedDataset, UnifiedImage, DatasetInfo};
 use crate::converter::pipeline::convert_dataset_with_progress;
 use crate::types::{SplitConfig, SplitRatios, DetectedFormat, SplitInfo, SplitClassDist};
-use anyhow::{Context, Result};
-use rand::{Rng, SeedableRng};
+use anyhow::Result;
+use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use std::collections::{BTreeMap, HashMap};
@@ -29,8 +29,15 @@ pub fn split_dataset_with_progress(
         return Err(anyhow::anyhow!("Operation cancelled"));
     }
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
-    let output_dir = Path::new(&dataset.info.path).join(format!("splits_{}", timestamp));
-    split_dataset_to_dir_with_progress(dataset, config, &output_dir, on_progress)
+    let source = Path::new(&dataset.info.path);
+    let root = if source.is_file() { source.parent().unwrap_or(source) } else { source };
+    let base = root.join(format!("splits_{}", timestamp));
+    let (output_dir, ()) = crate::workspace::safe_path::create_unique_output(&base, |p| fs::create_dir(p))?;
+    let result = split_dataset_to_dir_with_progress(dataset, config, &output_dir, on_progress);
+    if result.is_err() {
+        let _ = fs::remove_dir(&output_dir);
+    }
+    result
 }
 
 pub fn split_dataset_to_dir(
@@ -413,16 +420,26 @@ pub fn validate_split_ratios(ratios: &SplitRatios) -> Result<()> {
 /// Train/val cut points for `len` items, always within `0..=len` (never panics on slicing,
 /// even for ratios that slipped past validation, e.g. a sum slightly above 1 or NaN).
 fn split_points(len: usize, ratios: &SplitRatios) -> (usize, usize) {
-    let part = |r: f32| -> usize {
-        if r.is_finite() && r > 0.0 {
-            ((len as f64 * r as f64) as usize).min(len)
+    let weights = [ratios.train, ratios.val, ratios.test].map(|ratio| {
+        if ratio.is_finite() {
+            (ratio.clamp(0.0, 1.0) as f64 * 1_000_000.0).round() as u128
         } else {
             0
         }
-    };
-    let train_end = part(ratios.train);
-    let val_end = train_end.saturating_add(part(ratios.val)).min(len);
-    (train_end, val_end)
+    });
+    let total: u128 = weights.iter().sum();
+    if total == 0 {
+        return (0, 0);
+    }
+    let scaled = weights.map(|weight| weight * len as u128);
+    let mut counts = scaled.map(|value| (value / total) as usize);
+    let mut order = [0, 1, 2];
+    order.sort_by_key(|&i| std::cmp::Reverse(scaled[i] % total));
+    let remaining = len - counts.iter().sum::<usize>();
+    for &i in order.iter().take(remaining) {
+        counts[i] += 1;
+    }
+    (counts[0], counts[0] + counts[1])
 }
 
 fn random_split(
@@ -660,6 +677,14 @@ mod tests {
         assert!(split_dataset_to_dir(fileless_dataset(5), mk(ratios(2.0, 0.0, 0.0)), &dir).is_err());
         assert!(split_dataset_to_dir(fileless_dataset(5), mk(ratios(f32::NAN, 0.5, 0.5)), &dir).is_err());
         assert!(!dir.exists(), "rejected splits must not create the output folder");
+    }
+
+    #[test]
+    fn split_points_keep_exact_ratios_and_empty_partitions() {
+        assert_eq!(split_points(10, &ratios(0.7, 0.2, 0.1)), (7, 9));
+        assert_eq!(split_points(3, &ratios(0.8, 0.2, 0.0)), (2, 3));
+        assert_eq!(split_points(1, &ratios(0.7, 0.2, 0.1)), (1, 1));
+        assert_eq!(split_points(5, &ratios(0.0, 0.5, 0.5)), (0, 3));
     }
 
     #[test]

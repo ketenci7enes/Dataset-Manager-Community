@@ -1,5 +1,11 @@
+import { useEffect, useState } from 'react';
+import CommandPalette from './CommandPalette';
+import Dialog from './Dialog';
+import { NAV_GROUPS } from './Sidebar';
+import LanguageSwitcher from './LanguageSwitcher';
+import ThemeToggle from './ThemeToggle';
 import { useLocation } from 'react-router-dom';
-import { FileArchive, FolderOpen, RefreshCw } from 'lucide-react';
+import { FileArchive, FolderOpen, RefreshCw, Keyboard, Search, X } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useDataset } from '../hooks/useDataset';
 import { useShellHeader } from '../hooks/useShellHeader';
@@ -35,49 +41,111 @@ export default function TopBar() {
   const { headerActions, openDatasetFolder, openDatasetFile } = useShellHeader();
   const { t } = useI18n();
 
-  const title = t(resolveTitleKey(location.pathname));
-
+  const [keys, setKeys] = useState(false);
+  const [palette, showPalette] = useState(false);
+  useEffect(() => {
+    const shortcuts = (event: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal=true]')) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        showPalette(true);
+      }
+      if (event.key === '?' && !(event.target as Element)?.closest('input, textarea, [contenteditable]'))
+        setKeys(true);
+    };
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, []);
+  const home = location.pathname === '/' || location.pathname === '/home';
+  const actions = [
+    {
+      label: t('ws.rescan') + ' (F5)',
+      icon: RefreshCw,
+      run: () => currentWorkspace && scanWorkspace(currentWorkspace.path, { emitProgress: true }),
+    },
+    { label: t('ws.openFile'), icon: FileArchive, run: openDatasetFile },
+    { label: t('ws.openDataset') + ' (Ctrl+O)', icon: FolderOpen, run: openDatasetFolder },
+  ];
   return (
-    <header className="h-[44px] shrink-0 border-b border-[var(--border)] bg-[var(--bg)] px-4 flex items-center justify-between gap-3">
-      <h1 className="text-[15px] font-semibold text-[var(--text)] truncate">{title}</h1>
-      <div className="flex items-center gap-2 shrink-0">
-        {headerActions}
-        {currentWorkspace && (
-          <>
+    <>
+      <header className="app-bar">
+        <div className="bar-title">
+          <h1>{t(home ? 'nav.home' : resolveTitleKey(location.pathname))}</h1>
+          {!home && currentWorkspace && (
+            <span title={currentWorkspace.path}>
+              {currentWorkspace.name} · {currentWorkspace.detected_format.type}
+            </span>
+          )}
+        </div>
+        <button
+          className="command-trigger"
+          title={t('wb.search')}
+          aria-label={t('wb.search')}
+          onClick={() => showPalette(true)}
+        >
+          <Search size={14} />
+          <span>{t('wb.search')}</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+        <div className="bar-actions">
+          {headerActions && <div className="page-actions">{headerActions}</div>}
+          <div className="tool-group">
+            {actions.map(
+              ({ label, icon: Icon, run }, i) =>
+                (i !== 0 || currentWorkspace) && (
+                  <button
+                    key={label}
+                    className="icon-btn"
+                    aria-label={label}
+                    title={label}
+                    onClick={run}
+                    disabled={i === 0 && datasetLoading}
+                  >
+                    <Icon size={17} />
+                  </button>
+                )
+            )}
+          </div>
+          <div className="tool-group">
             <button
-              type="button"
-              onClick={() => scanWorkspace(currentWorkspace.path, { emitProgress: true })}
-              title={`${t('ws.rescan')} (F5)`}
-              aria-label={t('ws.rescan')}
-              className="icon-btn h-[28px] w-[28px]"
+              className="icon-btn"
+              aria-label={t('nav.keys')}
+              title={t('nav.keys')}
+              onClick={() => setKeys(true)}
             >
-              <RefreshCw
-                size={14}
-                strokeWidth={1.75}
-                className={datasetLoading ? 'animate-spin' : ''}
-              />
+              <Keyboard size={18} />
             </button>
-            <button
-              type="button"
-              onClick={openDatasetFile}
-              title={t('ws.openFile')}
-              className="btn-secondary h-[28px] px-2.5 text-[12px]"
-            >
-              <FileArchive size={13.5} strokeWidth={1.75} />
-              <span>{t('ws.openFile')}</span>
+            <ThemeToggle />
+            <LanguageSwitcher compact />
+          </div>
+        </div>
+      </header>
+      {palette && <CommandPalette onClose={() => showPalette(false)} />}
+      {keys && (
+        <Dialog ariaLabel={t('nav.keys')} onClose={() => setKeys(false)}>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-semibold text-base">{t('nav.keys')}</h2>
+            <button className="icon-btn" aria-label={t('common.close')} onClick={() => setKeys(false)}>
+              <X size={16} />
             </button>
-            <button
-              type="button"
-              onClick={openDatasetFolder}
-              className="btn-secondary h-[28px] px-2.5 text-[12px]"
-            >
-              <FolderOpen size={13.5} strokeWidth={1.75} />
-              <span>{t('ws.openDataset')}</span>
-              <kbd className="ml-1 text-[11px] font-mono text-[var(--text-muted)]">Ctrl+O</kbd>
-            </button>
-          </>
-        )}
-      </div>
-    </header>
+          </div>
+          <div className="keys">
+            {[
+              { key: 'wb.search', shortcut: 'Ctrl+K' },
+              { key: 'nav.keys', shortcut: '?' },
+              { key: 'wb.run', shortcut: 'Ctrl+Enter' },
+              { key: 'ws.openDataset', shortcut: 'Ctrl+O' },
+              { key: 'ws.rescan', shortcut: 'F5 / Ctrl+R' },
+              ...NAV_GROUPS.flatMap((g) => g.items),
+            ].map((item) => (
+              <div key={item.key}>
+                {t(item.key)}
+                <kbd>{item.shortcut}</kbd>
+              </div>
+            ))}
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }

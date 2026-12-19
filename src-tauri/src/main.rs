@@ -34,6 +34,7 @@ fn main() {
             commands::delete_dataset_images,
             commands::delete_dataset_images_recoverable,
             commands::restore_deleted_images,
+            commands::update_class_names,
             commands::update_image_annotations,
             commands::approve_image_drafts,
             commands::create_sample_dataset,

@@ -534,6 +534,27 @@ const zh: Record<string, string> = {
 
   'home.trySample': '试用示例数据集',
   'home.creatingSample': '正在准备示例...',
+  'nav.home': '主页',
+  'nav.keys': '键盘快捷键',
+  'start.empty': '打开的数据集将显示在这里。',
+  'start.hint': '选择文件夹或将其拖到此处以查看图像和标注。',
+  'start.sample': '探索现成的 YOLO 示例数据集。',
+  'start.title': '打开数据集',
+  'wb.boxes': '标注框分析',
+  'wb.cache': '缓存和存储',
+  'wb.defaults': '工具默认值',
+  'wb.dirty': '未保存的更改',
+  'wb.emptyTrash': '此工作区没有记录。',
+  'wb.health': '健康检查',
+  'wb.history': '此设备上移入回收站的图片',
+  'wb.none': '无结果',
+  'wb.quality': '质量',
+  'wb.report': '运行报告',
+  'wb.restore': '还原',
+  'wb.run': '执行操作',
+  'wb.search': '搜索命令或工作区',
+  'wb.trash': '回收站',
+  'wb.updates': '软件更新',
 };
 
 export default zh;

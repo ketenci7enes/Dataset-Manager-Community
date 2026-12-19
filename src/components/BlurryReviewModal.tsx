@@ -373,8 +373,8 @@ export default function BlurryReviewModal({
         onClose={onClose}
         ariaLabel={t('dash.quality.blurryReviewTitle')}
         closeOnEscape={!confirmDelete}
-        overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
-        panelClassName="w-[92vw] max-w-[1280px] h-[88vh] flex flex-col bg-[var(--surface)] border border-[var(--border)] rounded-[6px] overflow-hidden shadow-lg"
+        overlayClassName="fixed inset-0 z-50"
+        panelClassName="studio-dialog"
       >
         <div className="px-3.5 py-2 border-b border-[var(--border)] flex items-center justify-between gap-3 flex-wrap shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">

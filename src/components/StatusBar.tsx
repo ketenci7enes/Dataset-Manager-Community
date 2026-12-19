@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Loader2, Terminal } from 'lucide-react';
+import { Check, ChevronDown, Terminal } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useDataset } from '../hooks/useDataset';
 import { useOperationStatus } from '../hooks/useOperationStatus';
@@ -37,8 +37,8 @@ function getFormatDetail(fmt: DetectedFormat, t: TFunc): string {
 
 export default function StatusBar() {
   const { currentWorkspace } = useWorkspace();
-  const { dataset, loading: datasetLoading, progress, stats } = useDataset();
-  const { activeOp, logs, drawerOpen, setDrawerOpen, cancelOperation, clearLogs } = useOperationStatus();
+  const { dataset, loading, stats } = useDataset();
+  const { activeOp, logs, drawerOpen, setDrawerOpen, clearLogs } = useOperationStatus();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -69,8 +69,8 @@ export default function StatusBar() {
   return (
     <>
       {drawerOpen && (
-        <div className="h-[136px] border-t border-[var(--border)] bg-[var(--surface)] flex flex-col">
-          <div className="h-[26px] px-3 border-b border-[var(--border)] flex items-center justify-between text-[11.5px] font-medium text-[var(--text-secondary)]">
+        <div className="h-[140px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] flex flex-col">
+          <div className="h-[24px] px-3 border-b border-[var(--border)] flex items-center justify-between text-[11.5px] font-medium text-[var(--text-secondary)]">
             <div className="flex items-center gap-1.5">
               <Terminal size={12} strokeWidth={1.75} />
               <span>
@@ -78,11 +78,7 @@ export default function StatusBar() {
               </span>
             </div>
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={clearLogs}
-                className="hover:text-[var(--text)] transition-colors"
-              >
+              <button type="button" onClick={clearLogs} className="hover:text-[var(--text)] transition-colors">
                 {t('status.clearLogs')}
               </button>
               <button
@@ -116,7 +112,7 @@ export default function StatusBar() {
         </div>
       )}
 
-      <footer className="h-[26px] shrink-0 border-t border-[var(--border)] bg-[var(--bg-subtle)] px-3 flex items-center justify-between gap-4 text-[11.5px] font-mono text-[var(--text-secondary)]">
+      <footer className="status-strip h-[26px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 flex items-center justify-between gap-4 text-[11.5px] text-[var(--text-secondary)]">
         <div className="flex items-center gap-2 min-w-0">
           {currentWorkspace ? (
             <>
@@ -153,69 +149,11 @@ export default function StatusBar() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
-          {activeOp ? (
-            <div
-              className="flex items-center gap-2.5"
-              role="progressbar"
-              aria-label={activeOp.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={activeOp.progress !== undefined ? Math.round(activeOp.progress) : undefined}
-            >
-              <Loader2 size={12} className="animate-spin text-[var(--accent)]" />
-              <span>{activeOp.label}</span>
-              {activeOp.progress != null && (
-                <>
-                  <div className="w-16 h-[4px] bg-[var(--surface-active)] rounded-[2px] overflow-hidden">
-                    <div
-                      className="h-full bg-[var(--accent)] transition-all"
-                      style={{ width: `${Math.min(100, Math.max(0, activeOp.progress))}%` }}
-                    />
-                  </div>
-                  <span>{Math.round(activeOp.progress)}%</span>
-                </>
-              )}
-              {activeOp.processedFiles != null && (
-                <span>
-                  ({activeOp.processedFiles.toLocaleString()}
-                  {activeOp.totalFiles ? `/${activeOp.totalFiles.toLocaleString()}` : ''})
-                </span>
-              )}
-              {activeOp.cancellable && (
-                <button
-                  type="button"
-                  onClick={cancelOperation}
-                  className="text-[var(--danger)] hover:underline"
-                >
-                  {t('status.cancel')}
-                </button>
-              )}
-            </div>
-          ) : datasetLoading ? (
-            <div
-              className="flex items-center gap-2.5"
-              role="progressbar"
-              aria-label={t('status.scanning')}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={
-                progress && progress.total > 0
-                  ? Math.round((progress.current / progress.total) * 100)
-                  : undefined
-              }
-            >
-              <Loader2 size={12} className="animate-spin text-[var(--accent)]" />
-              <span>
-                {progress && progress.total > 0
-                  ? `${progress.current.toLocaleString()} / ${progress.total.toLocaleString()} · ${t('status.scanning')}`
-                  : t('status.scanning')}
-              </span>
-            </div>
-          ) : currentWorkspace && dataset ? (
+          {currentWorkspace && dataset ? (
             <span>
               {stats.totalImages.toLocaleString()} {t('status.imagesShort')} ·{' '}
               {stats.totalAnnotations.toLocaleString()} {t('status.annotationsShort')} ·{' '}
-              {t('status.ready')} (F5)
+              {!activeOp && !loading && t('status.ready') + ' (F5)'}
             </span>
           ) : (
             <span className="text-[var(--text-muted)]">{t('status.ready')}</span>
@@ -230,7 +168,9 @@ export default function StatusBar() {
             className="hover:text-[var(--text)] flex items-center gap-1 transition-colors"
           >
             <Terminal size={12} strokeWidth={1.75} />
-            {logs.length > 0 && <span>{logs.length}</span>}
+            <span>
+              {t('status.logs')} ({logs.length})
+            </span>
           </button>
         </div>
       </footer>

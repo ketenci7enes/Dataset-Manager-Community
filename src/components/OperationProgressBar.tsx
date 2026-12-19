@@ -73,46 +73,41 @@ export default function OperationProgressBar() {
   }
 
   return (
-    <div className="border-t border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 flex items-center gap-4 shadow-sm shrink-0">
-      <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <Loader2 size={15} className="animate-spin text-[var(--accent)] shrink-0" />
-            <span className="text-[13px] font-semibold text-[var(--text)] truncate">{label}</span>
-            {detail && (
-              <span className="text-[12px] text-[var(--text-secondary)] truncate">{detail}</span>
-            )}
-          </div>
-          <span className="text-[12px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
-            {counterText}
-          </span>
-        </div>
-        <div
-          className="progress-bar-track w-full"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          aria-label={label}
-        >
-          {percent !== undefined ? (
-            <div className="progress-bar-fill" style={{ width: `${percent}%` }} />
-          ) : (
-            <div className="progress-bar-indeterminate" />
-          )}
-        </div>
+    <div className="job-strip">
+      <div className="flex items-center gap-2 min-w-0">
+        <Loader2 size={15} className="animate-spin text-[var(--accent)] shrink-0" />
+        <span className="text-[13px] font-semibold text-[var(--text)] truncate">{label}</span>
+        {detail && <span className="text-[12px] text-[var(--text-secondary)] truncate">{detail}</span>}
       </div>
-
-      <button
-        type="button"
-        onClick={onCancel}
-        disabled={cancelling}
-        aria-label={t('status.cancelOperation')}
-        className="bg-[var(--danger)] text-white hover:opacity-90 border border-[var(--danger)] font-semibold h-[30px] px-3.5 rounded-[6px] inline-flex items-center gap-1.5 text-[12.5px] shrink-0 transition-opacity disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      <span className="text-[12px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+        {counterText}
+      </span>
+      <div
+        className="progress-bar-track flex-1"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={label}
       >
-        <XOctagon size={14} strokeWidth={2} />
-        <span>{cancelling ? t('status.cancelling') : t('status.cancel')}</span>
-      </button>
+        {percent !== undefined ? (
+          <div className="progress-bar-fill" style={{ width: `${percent}%` }} />
+        ) : (
+          <div className="progress-bar-indeterminate" />
+        )}
+      </div>
+      {(!activeOp || activeOp.cancellable) && (
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={cancelling}
+          aria-label={t('status.cancelOperation')}
+          className="btn-danger h-[22px] text-[11px] px-2"
+        >
+          <XOctagon size={14} strokeWidth={2} />
+          <span>{cancelling ? t('status.cancelling') : t('status.cancel')}</span>
+        </button>
+      )}
     </div>
   );
 }

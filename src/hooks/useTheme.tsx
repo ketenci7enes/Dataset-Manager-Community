@@ -16,7 +16,7 @@ function readStoredMode(): ThemeMode {
     }
   } catch {
   }
-  return 'system';
+  return 'dark';
 }
 
 function persistTheme(mode: ThemeMode) {

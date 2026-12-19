@@ -46,24 +46,13 @@ module.exports = {
         sans: ['var(--font-ui)'],
         mono: ['var(--font-mono)'],
       },
-      boxShadow: {
-        sm: '0 1px 2px 0 rgb(0 0 0 / 0.05)',
-        DEFAULT: '0 2px 4px -1px rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.06)',
-        md: '0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.04)',
-      },
       borderRadius: {
-        sm: '5px',
-        DEFAULT: '6px',
-        md: '8px',
-        lg: '8px',
-        xl: '10px',
-        '2xl': '10px',
-        '3xl': '12px',
+        sm: '3px', DEFAULT: '4px', md: '4px', lg: '4px', xl: '6px', '2xl': '6px', '3xl': '6px',
       },
       keyframes: {
         'fade-in': {
-          from: { opacity: '0', transform: 'translateY(4px)' },
-          to: { opacity: '1', transform: 'translateY(0)' },
+          from: { opacity: '0' },
+          to: { opacity: '1' },
         },
       },
       animation: {

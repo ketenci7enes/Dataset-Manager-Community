@@ -46,8 +46,8 @@ interface DatasetContextType {
   setQualityTab: Dispatch<SetStateAction<QualityTab>>;
   scanWorkspace: (path: string, options?: ScanOptions) => Promise<void>;
   clearDataset: () => void;
-  removeImages: (imageIds: number[]) => void;
   setDataset: (ds: UnifiedDataset | null) => void;
+  removeImages: (imageIds: number[]) => void;
 }
 
 const DatasetContext = createContext<DatasetContextType | undefined>(undefined);
@@ -121,37 +121,24 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   const scanSeqRef = useRef(0);
 
   const setDataset = useCallback((nextDs: UnifiedDataset | null) => {
-    const prevDs = datasetRef.current;
     datasetRef.current = nextDs;
     setDatasetState(nextDs);
-
-    if (nextDs === null) {
-      setHealthReport(null);
-      setQualityReport(null);
-      return;
-    }
-
-    if (prevDs && prevDs.info.path !== nextDs.info.path) {
-      setHealthReport(null);
-      setQualityReport(null);
-      return;
-    }
-
-    setQualityReport((prev) => (prev ? pruneQualityReport(prev, nextDs) : null));
+    setHealthReport(null);
+    setQualityReport(null);
   }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     listen<ScanProgress>('scan-progress', (event) => {
-      setProgress(event.payload);
+      if (!disposed && scanningRef.current) setProgress(event.payload);
     }).then(fn => {
       if (disposed) {
         fn();
       } else {
         unlisten = fn;
       }
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       if (unlisten) unlisten();
@@ -194,6 +181,10 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   }, [setDataset]);
 
   const clearDataset = useCallback(() => {
+    ++scanSeqRef.current;
+    scanningRef.current = false;
+    activePathRef.current = null;
+    setLoading(false);
     setDataset(null);
     setError(null);
     setProgress(null);
@@ -210,7 +201,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     for (const cat of prev.categories) {
       catNames.set(cat.id, cat.name);
     }
-    const classDistribution: Record<string, number> = {};
+    const classDistribution: Record<string, number> = Object.create(null);
     let totalAnnotations = 0;
     for (const img of nextImages) {
       totalAnnotations += img.annotations.length;
@@ -233,6 +224,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     };
     datasetRef.current = nextDs;
     setDatasetState(nextDs);
+    setHealthReport(null);
     setQualityReport((qr) => (qr ? pruneQualityReport(qr, nextDs) : null));
   }, []);
 
@@ -270,8 +262,8 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       setQualityTab,
       scanWorkspace,
       clearDataset,
-      removeImages,
       setDataset,
+      removeImages,
     }}>
       {children}
     </DatasetContext.Provider>

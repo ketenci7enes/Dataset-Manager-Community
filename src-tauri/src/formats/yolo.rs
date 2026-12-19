@@ -721,7 +721,7 @@ pub(crate) fn parse_names_from_yaml(content: &str) -> Vec<String> {
     order
 }
 
-fn is_meta_label_file(path: &Path) -> bool {
+pub(crate) fn is_meta_label_file(path: &Path) -> bool {
     path.file_stem()
         .and_then(|s| s.to_str())
         .map(|stem| {

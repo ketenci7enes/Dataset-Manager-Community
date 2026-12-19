@@ -535,6 +535,27 @@ const en: Record<string, string> = {
 
   'home.trySample': 'Try Sample Dataset',
   'home.creatingSample': 'Preparing sample...',
+  'nav.home': 'Home',
+  'nav.keys': 'Keyboard shortcuts',
+  'start.empty': 'Datasets you open will appear here.',
+  'start.hint': 'Choose a folder or drop it here to inspect images and annotations.',
+  'start.sample': 'Explore a ready-to-use YOLO dataset.',
+  'start.title': 'Open a dataset',
+  'wb.boxes': 'Box analytics',
+  'wb.cache': 'Cache and storage',
+  'wb.defaults': 'Tool defaults',
+  'wb.dirty': 'Unsaved changes',
+  'wb.emptyTrash': 'No recorded batches for this workspace.',
+  'wb.health': 'Health',
+  'wb.history': 'Images moved to trash on this device',
+  'wb.none': 'No results',
+  'wb.quality': 'Quality',
+  'wb.report': 'Run report',
+  'wb.restore': 'Restore',
+  'wb.run': 'Run action',
+  'wb.search': 'Find a command or workspace',
+  'wb.trash': 'Trash recovery',
+  'wb.updates': 'Updates',
 };
 
 export default en;

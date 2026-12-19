@@ -30,8 +30,15 @@ pub fn mix_datasets_with_progress(
         return Err(anyhow::anyhow!("No source datasets provided"));
     }
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
-    let output_dir = Path::new(&sources[0].path).join(format!("mixed_{}", timestamp));
-    mix_datasets_to_dir_with_progress(sources, config, &output_dir, Some(42), on_progress)
+    let source = Path::new(&sources[0].path);
+    let root = if source.is_file() { source.parent().unwrap_or(source) } else { source };
+    let base = root.join(format!("mixed_{}", timestamp));
+    let (output_dir, ()) = crate::workspace::safe_path::create_unique_output(&base, |p| std::fs::create_dir(p))?;
+    let result = mix_datasets_to_dir_with_progress(sources, config, &output_dir, Some(42), on_progress);
+    if result.is_err() {
+        let _ = std::fs::remove_dir(&output_dir);
+    }
+    result
 }
 
 pub fn mix_datasets_to_dir(
@@ -381,6 +388,18 @@ mod tests {
             source_format: DetectedFormat::YOLO { classes_file: None },
             source_path: String::new(),
         }
+    }
+
+    #[test]
+    fn desktop_mix_config_accepts_sources_as_separate_argument() {
+        let config: MixConfig = serde_json::from_value(serde_json::json!({
+            "strategy": "Stratified",
+            "outputFormat": { "type": "YOLO" },
+            "balanceClasses": true
+        })).unwrap();
+        assert!(config.sources.is_empty());
+        assert!(matches!(config.output_format, DetectedFormat::YOLO { .. }));
+        assert!(config.balance_classes);
     }
 
     #[test]

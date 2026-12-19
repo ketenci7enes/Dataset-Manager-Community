@@ -107,6 +107,7 @@ pub struct MixSource {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MixConfig {
+    #[serde(default)]
     pub sources: Vec<MixSource>,
     pub strategy: String,
     pub output_format: DetectedFormat,

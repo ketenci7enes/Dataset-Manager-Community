@@ -80,6 +80,7 @@ export default function Settings() {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const [updateError, setUpdateError] = useState('');
   const updateRef = useRef<Update | null>(null);
+
   const [cacheStats, setCacheStats] = useState<ThumbnailCacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheClearedBytes, setCacheClearedBytes] = useState<number | null>(null);
@@ -221,16 +222,22 @@ export default function Settings() {
     }
   }, []);
 
-  const handleUiScaleChange = (next: UiScale) => {
-    setUiScale(next);
-    applyUiScale(next);
-    try {
-      const raw = localStorage.getItem('dataset-manager-settings');
-      const parsed = raw ? JSON.parse(raw) : {};
-      const base = parsed && typeof parsed === 'object' ? parsed : {};
-      localStorage.setItem('dataset-manager-settings', JSON.stringify({ ...base, uiScale: next }));
-    } catch {}
-  };
+  const [category, setCategory] = useState(0);
+  const [baseline, setBaseline] = useState(readAppSettings);
+  const dirty = Object.entries({
+    defaultExportDir,
+    lsFromName,
+    lsToName,
+    organizerTemplate,
+    organizerClassFolders,
+    augmentSeed,
+  }).some(([key, value]) => baseline[key as keyof typeof baseline] !== value);
+  useEffect(() => {
+    const sync = (e: Event) => setUiScale((e as CustomEvent<UiScale>).detail);
+    window.addEventListener('dm:scale', sync);
+    return () => window.removeEventListener('dm:scale', sync);
+  }, []);
+  const handleUiScaleChange = applyUiScale;
 
   const saveSettings = () => {
     const settings = {
@@ -245,6 +252,7 @@ export default function Settings() {
       augmentSeed,
     };
     localStorage.setItem('dataset-manager-settings', JSON.stringify(settings));
+    setBaseline(settings);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -273,6 +281,7 @@ export default function Settings() {
     }
   };
 
+
   const themeOptions: { value: ThemeMode; labelKey: string; icon: typeof Monitor }[] = [
     { value: 'system', labelKey: 'set.theme.system', icon: Monitor },
     { value: 'light', labelKey: 'set.theme.light', icon: Sun },
@@ -280,420 +289,430 @@ export default function Settings() {
   ];
 
   return (
-    <div className="p-4 max-w-[780px] space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-[var(--text)]">{t('set.title')}</h2>
-        {saved && <div className="result-ok py-1 px-2.5 text-[12px]">{t('set.saved')}</div>}
-      </div>
-
-      <section className="panel p-4 space-y-4">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.appearance')}</h3>
-        <div className="grid sm:grid-cols-2 gap-4 items-start">
-          <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
-              {t('set.theme')}
-            </label>
-            <div className="rounded-[4px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] inline-flex items-center gap-0.5">
-              {themeOptions.map((opt) => {
-                const Icon = opt.icon;
-                const active = opt.value === mode;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setMode(opt.value)}
-                    aria-pressed={active}
-                    className={`h-[26px] px-2.5 rounded-[3px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[var(--surface-active)] text-[var(--text)]'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <Icon size={14} strokeWidth={1.75} />
-                    <span>{t(opt.labelKey)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="lang-select"
-              className="block text-[12px] font-medium text-[var(--text-secondary)]"
-            >
-              {t('set.language')}
-            </label>
-            <select
-              id="lang-select"
-              value={lang}
-              onChange={(e) => setLang(e.target.value as Lang)}
-              className="input w-full h-[30px] text-[12.5px]"
-            >
-              {LANGUAGES.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
-            {t('set.uiScale')}
-          </label>
-          <div className="rounded-[4px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] inline-flex items-center gap-0.5">
-            {UI_SCALES.map((scale) => {
-              const active = scale === uiScale;
-              return (
-                <button
-                  key={scale}
-                  type="button"
-                  onClick={() => handleUiScaleChange(scale)}
-                  aria-pressed={active}
-                  className={`h-[26px] px-2.5 rounded-[3px] text-[12px] font-medium font-mono tabular-nums inline-flex items-center justify-center whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-[var(--surface-active)] text-[var(--text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {scale}%
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11.5px] text-[var(--text-muted)]">{t('set.uiScaleDesc')}</p>
-        </div>
-      </section>
-
-      <section className="panel p-4 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <RefreshCw
-              size={14}
-              strokeWidth={1.75}
-              className={`text-[var(--text-secondary)] shrink-0 ${
-                updateStatus === 'checking' ? 'animate-spin' : ''
-              }`}
-            />
-            <h3 className="text-[13px] font-semibold text-[var(--text)] truncate">
-              {t('settings.updates.title')}
-            </h3>
-          </div>
-          <span className="chip font-mono">v{appVersion}</span>
-        </div>
-
-        <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[4px] bg-[var(--bg-subtle)] text-[12px]">
-          <div className="px-3 py-2 flex items-center justify-between gap-3">
-            <span className="text-[var(--text-secondary)] shrink-0">
-              {t('settings.updates.currentVersion')}
-            </span>
-            <span className="font-mono text-[var(--text)]">v{appVersion}</span>
-          </div>
-        </div>
-
-        {updateStatus === 'up-to-date' && (
-          <div className="result-ok flex items-center gap-2 text-[12px]">
-            <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
-            <span>{t('settings.updates.upToDate', { version: appVersion })}</span>
-          </div>
+    <div className="preferences">
+      <nav aria-label={t('nav.settings')}>
+        {[t('set.appearance'), t('wb.defaults'), t('wb.updates'), t('wb.cache')].map(
+          (label, i) => (
+            <button key={i} onClick={() => setCategory(i)} aria-current={category === i ? 'page' : undefined}>
+              {label}
+            </button>
+          )
         )}
+      </nav>
+      <div className="pane">
+        <div className="scroll" key={category}>
+          {category === 0 && (
+            <>
+              <section className="panel p-4 space-y-4">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.appearance')}</h3>
+                <div className="appearance">
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                      {t('set.theme')}
+                    </label>
+                    <div className="segment">
+                      {themeOptions.map((opt) => {
+                        const Icon = opt.icon;
+                        const active = opt.value === mode;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setMode(opt.value)}
+                            aria-pressed={active}
+                            className={`h-[26px] px-2.5 rounded-[3px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                              active
+                                ? 'bg-[var(--surface-active)] text-[var(--text)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text)]'
+                            }`}
+                          >
+                            <Icon size={14} strokeWidth={1.75} />
+                            <span>{t(opt.labelKey)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-        {(updateStatus === 'available' || updateStatus === 'downloading') && availableUpdate && (
-          <div className="p-3 rounded-[4px] border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ArrowUpCircle size={14} strokeWidth={1.75} className="text-[var(--accent-text-soft)] shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--text)] truncate">
-                  {t('settings.updates.available', { version: availableUpdate.version })}
-                </span>
-              </div>
-              <span className="chip font-mono">v{availableUpdate.version}</span>
-            </div>
-
-            {availableUpdate.body && (
-              <div className="space-y-1">
-                <p className="text-[11.5px] font-medium text-[var(--text-secondary)]">
-                  {t('settings.updates.releaseNotes')}
-                </p>
-                <p className="text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap break-words selectable">
-                  {availableUpdate.body}
-                </p>
-              </div>
-            )}
-
-            {updateStatus === 'downloading' && downloadProgress && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)]">
-                  <span>
-                    {downloadProgress.percent !== null
-                      ? t('settings.updates.downloadingPct', { percent: downloadProgress.percent })
-                      : t('settings.updates.downloading')}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {downloadProgress.total !== null
-                      ? `${formatBytes(downloadProgress.downloaded)} / ${formatBytes(downloadProgress.total)}`
-                      : formatBytes(downloadProgress.downloaded)}
-                  </span>
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                      {t('set.uiScale')}
+                    </label>
+                    <div className="segment">
+                      {UI_SCALES.map((scale) => {
+                        const active = scale === uiScale;
+                        return (
+                          <button
+                            key={scale}
+                            type="button"
+                            onClick={() => handleUiScaleChange(scale)}
+                            aria-pressed={active}
+                            className={`h-[26px] px-2.5 rounded-[3px] text-[12px] font-medium font-mono tabular-nums inline-flex items-center justify-center whitespace-nowrap transition-colors ${
+                              active
+                                ? 'bg-[var(--surface-active)] text-[var(--text)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text)]'
+                            }`}
+                          >
+                            {scale}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11.5px] text-[var(--text-muted)]">{t('set.uiScaleDesc')}</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="lang-select"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    >
+                      {t('set.language')}
+                    </label>
+                    <select
+                      id="lang-select"
+                      value={lang}
+                      onChange={(e) => setLang(e.target.value as Lang)}
+                      className="input w-full h-[30px] text-[12.5px]"
+                    >
+                      {LANGUAGES.map((l) => (
+                        <option key={l.value} value={l.value}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="w-full h-1.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] overflow-hidden">
-                  <div
-                    className="h-full bg-[var(--accent)] transition-all duration-150"
-                    style={{
-                      width: `${downloadProgress.percent !== null ? downloadProgress.percent : 100}%`,
-                      opacity: downloadProgress.percent !== null ? 1 : 0.6,
+              </section>
+            </>
+          )}
+          {category === 1 && (
+            <>
+              <section className="panel p-4 space-y-4">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.defaultPaths')}</h3>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="set-export-dir"
+                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  >
+                    {t('set.defaultExportDir')}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="set-export-dir"
+                      type="text"
+                      value={defaultExportDir}
+                      onChange={(e) => setDefaultExportDir(e.target.value)}
+                      placeholder={t('set.exportPlaceholder')}
+                      className="input flex-1 min-w-0 font-mono text-[12.5px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const dir = await open({ directory: true, title: t('set.selectExportTitle') });
+                        if (dir && typeof dir === 'string') setDefaultExportDir(dir);
+                      }}
+                      className="btn-secondary"
+                    >
+                      <FolderOpen size={14} strokeWidth={1.75} />
+                      <span>{t('set.browse')}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel p-4 space-y-4">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.lsDefaults')}</h3>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label htmlFor="ls-from" className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                      {t('set.fromName')}
+                    </label>
+                    <input
+                      id="ls-from"
+                      type="text"
+                      value={lsFromName}
+                      onChange={(e) => setLsFromName(e.target.value)}
+                      className="input w-full font-mono text-[12.5px]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="ls-to" className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                      {t('set.toName')}
+                    </label>
+                    <input
+                      id="ls-to"
+                      type="text"
+                      value={lsToName}
+                      onChange={(e) => setLsToName(e.target.value)}
+                      className="input w-full font-mono text-[12.5px]"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel p-4 space-y-4">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.organizerDefaults')}</h3>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="org-template"
+                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  >
+                    {t('set.namingTemplate')}
+                  </label>
+                  <input
+                    id="org-template"
+                    type="text"
+                    value={organizerTemplate}
+                    onChange={(e) => setOrganizerTemplate(e.target.value)}
+                    className="input w-full font-mono text-[12.5px]"
+                  />
+                  <p className="text-[11.5px] font-mono text-[var(--text-muted)]">{t('org.variables')}</p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={organizerClassFolders}
+                    onChange={(e) => setOrganizerClassFolders(e.target.checked)}
+                    className="accent-[var(--accent)] cursor-pointer"
+                  />
+                  <span className="text-[12.5px] text-[var(--text)]">{t('set.classFolders')}</span>
+                </label>
+              </section>
+
+              <section className="panel p-4 space-y-4">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.augDefaults')}</h3>
+                <div className="space-y-1.5">
+                  <label htmlFor="aug-seed" className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                    {t('set.defaultSeed')}
+                  </label>
+                  <input
+                    id="aug-seed"
+                    type="number"
+                    min={0}
+                    value={augmentSeed}
+                    onChange={(e) => {
+                      const v = parseInt(e.target.value, 10);
+                      setAugmentSeed(Number.isFinite(v) && v >= 0 ? v : 42);
                     }}
+                    className="input w-28 font-mono tabular-nums text-[12.5px]"
                   />
                 </div>
-              </div>
-            )}
+              </section>
+            </>
+          )}
+          {category === 2 && (
+            <>
+              <section className="panel p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <RefreshCw
+                      size={14}
+                      strokeWidth={1.75}
+                      className={`text-[var(--text-secondary)] shrink-0 ${
+                        updateStatus === 'checking' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <h3 className="text-[13px] font-semibold text-[var(--text)] truncate">
+                      {t('settings.updates.title')}
+                    </h3>
+                  </div>
+                  <span className="chip font-mono">v{appVersion}</span>
+                </div>
 
-            {updateStatus === 'available' && (
-              <div>
-                <button
-                  type="button"
-                  onClick={handleDownloadAndInstall}
-                  className="btn-primary"
-                >
-                  <Download size={14} strokeWidth={1.75} />
-                  <span>{t('settings.updates.downloadInstall')}</span>
+                <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[4px] bg-[var(--bg-subtle)] text-[12px]">
+                  <div className="px-3 py-2 flex items-center justify-between gap-3">
+                    <span className="text-[var(--text-secondary)] shrink-0">
+                      {t('settings.updates.currentVersion')}
+                    </span>
+                    <span className="font-mono text-[var(--text)]">v{appVersion}</span>
+                  </div>
+                </div>
+
+                {updateStatus === 'up-to-date' && (
+                  <div className="result-ok flex items-center gap-2 text-[12px]">
+                    <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
+                    <span>{t('settings.updates.upToDate', { version: appVersion })}</span>
+                  </div>
+                )}
+
+                {(updateStatus === 'available' || updateStatus === 'downloading') && availableUpdate && (
+                  <div className="p-3 rounded-[4px] border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ArrowUpCircle
+                          size={14}
+                          strokeWidth={1.75}
+                          className="text-[var(--accent-text-soft)] shrink-0"
+                        />
+                        <span className="text-[12.5px] font-semibold text-[var(--text)] truncate">
+                          {t('settings.updates.available', { version: availableUpdate.version })}
+                        </span>
+                      </div>
+                      <span className="chip font-mono">v{availableUpdate.version}</span>
+                    </div>
+
+                    {availableUpdate.body && (
+                      <div className="space-y-1">
+                        <p className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {t('settings.updates.releaseNotes')}
+                        </p>
+                        <p className="text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap break-words selectable">
+                          {availableUpdate.body}
+                        </p>
+                      </div>
+                    )}
+
+                    {updateStatus === 'downloading' && downloadProgress && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)]">
+                          <span>
+                            {downloadProgress.percent !== null
+                              ? t('settings.updates.downloadingPct', { percent: downloadProgress.percent })
+                              : t('settings.updates.downloading')}
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {downloadProgress.total !== null
+                              ? `${formatBytes(downloadProgress.downloaded)} / ${formatBytes(downloadProgress.total)}`
+                              : formatBytes(downloadProgress.downloaded)}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--accent)] transition-all duration-150"
+                            style={{
+                              width: `${downloadProgress.percent !== null ? downloadProgress.percent : 100}%`,
+                              opacity: downloadProgress.percent !== null ? 1 : 0.6,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {updateStatus === 'available' && (
+                      <div>
+                        <button type="button" onClick={handleDownloadAndInstall} className="btn-primary">
+                          <Download size={14} strokeWidth={1.75} />
+                          <span>{t('settings.updates.downloadInstall')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {updateStatus === 'ready' && (
+                  <div className="result-ok space-y-2.5">
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
+                      <span>{t('settings.updates.ready')}</span>
+                    </div>
+                    <div>
+                      <button type="button" onClick={handleRelaunch} className="btn-primary">
+                        <RotateCcw size={14} strokeWidth={1.75} />
+                        <span>{t('settings.updates.restart')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(updateStatus === 'not-tauri' || updateStatus === 'not-configured') && (
+                  <div className="px-3 py-2 border-l-2 rounded-[4px] text-[12px] bg-[var(--warning-bg)] border-[var(--warning)] text-[var(--text)] flex items-center gap-2">
+                    <AlertCircle size={14} strokeWidth={1.75} className="text-[var(--warning)] shrink-0" />
+                    <span>
+                      {updateStatus === 'not-tauri'
+                        ? t('settings.updates.notTauri')
+                        : t('settings.updates.notConfigured')}
+                    </span>
+                  </div>
+                )}
+
+                {updateStatus === 'error' && (
+                  <div className="result-fail flex items-center gap-2 text-[12px]">
+                    <AlertCircle size={14} strokeWidth={1.75} className="shrink-0" />
+                    <span className="break-words">{t('settings.updates.error', { message: updateError })}</span>
+                  </div>
+                )}
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={handleCheckForUpdates}
+                    disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
+                    className="btn-secondary"
+                  >
+                    <RefreshCw
+                      size={14}
+                      strokeWidth={1.75}
+                      className={updateStatus === 'checking' ? 'animate-spin' : ''}
+                    />
+                    <span>
+                      {updateStatus === 'checking' ? t('settings.updates.checking') : t('settings.updates.check')}
+                    </span>
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+          {category === 3 && (
+            <>
+              <section className="panel p-4 space-y-3">
+                <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.dataMgmt')}</h3>
+                <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-[var(--border)]">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[12.5px] font-medium text-[var(--text)]">{t('set.thumbCache')}</div>
+                    <p className="text-[11.5px] text-[var(--text-muted)]">{t('set.thumbCacheDesc')}</p>
+                    {(cacheStats || cacheClearedBytes !== null) && (
+                      <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                        {cacheStats && (
+                          <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]">
+                            {t('set.thumbCacheStats', {
+                              size: formatBytes(cacheStats.bytes),
+                              count: cacheStats.fileCount.toLocaleString(),
+                            })}
+                          </span>
+                        )}
+                        {cacheClearedBytes !== null && (
+                          <span className="text-[11.5px] font-mono text-[var(--success)]">
+                            {t('set.cacheCleared', { size: formatBytes(cacheClearedBytes) })}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearCache}
+                    disabled={clearingCache || !isTauri()}
+                    className="btn-secondary shrink-0"
+                  >
+                    <RotateCcw size={13.5} strokeWidth={1.75} className={clearingCache ? 'animate-spin' : ''} />
+                    <span>{clearingCache ? t('set.clearingCache') : t('set.clearCache')}</span>
+                  </button>
+                </div>
+                <button className="btn-secondary" onClick={() => window.dispatchEvent(new Event('dm:trash'))}>
+                  {t('wb.trash')}
                 </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {updateStatus === 'ready' && (
-          <div className="result-ok space-y-2.5">
-            <div className="flex items-center gap-2 text-[12px]">
-              <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
-              <span>{t('settings.updates.ready')}</span>
-            </div>
-            <div>
-              <button type="button" onClick={handleRelaunch} className="btn-primary">
-                <RotateCcw size={14} strokeWidth={1.75} />
-                <span>{t('settings.updates.restart')}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {(updateStatus === 'not-tauri' || updateStatus === 'not-configured') && (
-          <div className="px-3 py-2 border-l-2 rounded-[4px] text-[12px] bg-[var(--warning-bg)] border-[var(--warning)] text-[var(--text)] flex items-center gap-2">
-            <AlertCircle size={14} strokeWidth={1.75} className="text-[var(--warning)] shrink-0" />
-            <span>
-              {updateStatus === 'not-tauri'
-                ? t('settings.updates.notTauri')
-                : t('settings.updates.notConfigured')}
-            </span>
-          </div>
-        )}
-
-        {updateStatus === 'error' && (
-          <div className="result-fail flex items-center gap-2 text-[12px]">
-            <AlertCircle size={14} strokeWidth={1.75} className="shrink-0" />
-            <span className="break-words">{t('settings.updates.error', { message: updateError })}</span>
-          </div>
-        )}
-
-        <div>
-          <button
-            type="button"
-            onClick={handleCheckForUpdates}
-            disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
-            className="btn-secondary"
-          >
-            <RefreshCw
-              size={14}
-              strokeWidth={1.75}
-              className={updateStatus === 'checking' ? 'animate-spin' : ''}
-            />
-            <span>
-              {updateStatus === 'checking'
-                ? t('settings.updates.checking')
-                : t('settings.updates.check')}
-            </span>
+                <div>
+                  <button type="button" onClick={clearLocalData} className="btn-danger">
+                    <Trash2 size={14} strokeWidth={1.75} />
+                    <span>{t('set.clearData')}</span>
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+        <div className="save-row">
+          <span className="text-muted font-mono">v{appVersion}</span>
+          {dirty ? (
+            <span role="status">{t('wb.dirty')}</span>
+          ) : (
+            saved && <span role="status">{t('set.saved')}</span>
+          )}
+          <button type="button" onClick={saveSettings} className="btn-primary">
+            <Save size={13.5} strokeWidth={1.75} />
+            <span>{t('set.save')}</span>
           </button>
         </div>
-      </section>
-
-      <section className="panel p-4 space-y-4">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.defaultPaths')}</h3>
-        <div className="space-y-1.5">
-          <label
-            htmlFor="set-export-dir"
-            className="block text-[12px] font-medium text-[var(--text-secondary)]"
-          >
-            {t('set.defaultExportDir')}
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id="set-export-dir"
-              type="text"
-              value={defaultExportDir}
-              onChange={(e) => setDefaultExportDir(e.target.value)}
-              placeholder={t('set.exportPlaceholder')}
-              className="input flex-1 min-w-0 font-mono text-[12.5px]"
-            />
-            <button
-              type="button"
-              onClick={async () => {
-                const dir = await open({ directory: true, title: t('set.selectExportTitle') });
-                if (dir && typeof dir === 'string') setDefaultExportDir(dir);
-              }}
-              className="btn-secondary"
-            >
-              <FolderOpen size={14} strokeWidth={1.75} />
-              <span>{t('set.browse')}</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel p-4 space-y-4">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.lsDefaults')}</h3>
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="ls-from"
-              className="block text-[12px] font-medium text-[var(--text-secondary)]"
-            >
-              {t('set.fromName')}
-            </label>
-            <input
-              id="ls-from"
-              type="text"
-              value={lsFromName}
-              onChange={(e) => setLsFromName(e.target.value)}
-              className="input w-full font-mono text-[12.5px]"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="ls-to"
-              className="block text-[12px] font-medium text-[var(--text-secondary)]"
-            >
-              {t('set.toName')}
-            </label>
-            <input
-              id="ls-to"
-              type="text"
-              value={lsToName}
-              onChange={(e) => setLsToName(e.target.value)}
-              className="input w-full font-mono text-[12.5px]"
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="panel p-4 space-y-4">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.organizerDefaults')}</h3>
-        <div className="space-y-1.5">
-          <label
-            htmlFor="org-template"
-            className="block text-[12px] font-medium text-[var(--text-secondary)]"
-          >
-            {t('set.namingTemplate')}
-          </label>
-          <input
-            id="org-template"
-            type="text"
-            value={organizerTemplate}
-            onChange={(e) => setOrganizerTemplate(e.target.value)}
-            className="input w-full font-mono text-[12.5px]"
-          />
-          <p className="text-[11.5px] font-mono text-[var(--text-muted)]">{t('org.variables')}</p>
-        </div>
-        <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={organizerClassFolders}
-            onChange={(e) => setOrganizerClassFolders(e.target.checked)}
-            className="accent-[var(--accent)] cursor-pointer"
-          />
-          <span className="text-[12.5px] text-[var(--text)]">{t('set.classFolders')}</span>
-        </label>
-      </section>
-
-      <section className="panel p-4 space-y-4">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.augDefaults')}</h3>
-        <div className="space-y-1.5">
-          <label
-            htmlFor="aug-seed"
-            className="block text-[12px] font-medium text-[var(--text-secondary)]"
-          >
-            {t('set.defaultSeed')}
-          </label>
-          <input
-            id="aug-seed"
-            type="number"
-            min={0}
-            value={augmentSeed}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              setAugmentSeed(Number.isFinite(v) && v >= 0 ? v : 42);
-            }}
-            className="input w-28 font-mono tabular-nums text-[12.5px]"
-          />
-        </div>
-      </section>
-
-      <section className="panel p-4 space-y-3">
-        <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.dataMgmt')}</h3>
-        <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-[var(--border)]">
-          <div className="space-y-0.5 min-w-0">
-            <div className="text-[12.5px] font-medium text-[var(--text)]">
-              {t('set.thumbCache')}
-            </div>
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              {t('set.thumbCacheDesc')}
-            </p>
-            {(cacheStats || cacheClearedBytes !== null) && (
-              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
-                {cacheStats && (
-                  <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]">
-                    {t('set.thumbCacheStats', {
-                      size: formatBytes(cacheStats.bytes),
-                      count: cacheStats.fileCount.toLocaleString(),
-                    })}
-                  </span>
-                )}
-                {cacheClearedBytes !== null && (
-                  <span className="text-[11.5px] font-mono text-[var(--success)]">
-                    {t('set.cacheCleared', { size: formatBytes(cacheClearedBytes) })}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleClearCache}
-            disabled={clearingCache || !isTauri()}
-            className="btn-secondary shrink-0"
-          >
-            <RotateCcw size={13.5} strokeWidth={1.75} className={clearingCache ? 'animate-spin' : ''} />
-            <span>{clearingCache ? t('set.clearingCache') : t('set.clearCache')}</span>
-          </button>
-        </div>
-        <div>
-          <button type="button" onClick={clearLocalData} className="btn-danger">
-            <Trash2 size={14} strokeWidth={1.75} />
-            <span>{t('set.clearData')}</span>
-          </button>
-        </div>
-      </section>
-
-      <div className="flex items-center justify-end">
-        <button type="button" onClick={saveSettings} className="btn-primary">
-          <Save size={13.5} strokeWidth={1.75} />
-          <span>{t('set.save')}</span>
-        </button>
       </div>
-
-      <p className="text-[11.5px] font-mono text-[var(--text-muted)]">
-        Dataset Manager v{appVersion} · {t('set.aboutBuilt')} · {t('set.aboutSupport')}
-      </p>
     </div>
   );
 }

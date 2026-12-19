@@ -1,3 +1,4 @@
+import { uiZoom } from '../utils/appSettings';
 import { ReactNode, useEffect, useRef } from 'react';
 
 export interface ContextMenuItem {
@@ -52,12 +53,13 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
     };
   }, [onClose]);
 
+  const scale = uiZoom();
   const menuWidth = 190;
   const menuHeight = items.length * 28 + 10;
-  const maxX = typeof window !== 'undefined' ? window.innerWidth - menuWidth - 8 : x;
-  const maxY = typeof window !== 'undefined' ? window.innerHeight - menuHeight - 8 : y;
-  const left = Math.max(8, Math.min(x, maxX));
-  const top = Math.max(8, Math.min(y, maxY));
+  const maxX = typeof window !== 'undefined' ? window.innerWidth / scale - menuWidth - 8 : x;
+  const maxY = typeof window !== 'undefined' ? window.innerHeight / scale - menuHeight - 8 : y;
+  const left = Math.max(8, Math.min(x / scale, maxX));
+  const top = Math.max(8, Math.min(y / scale, maxY));
 
   return (
     <div

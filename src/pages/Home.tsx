@@ -1,18 +1,18 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { FileArchive, Folder, FolderOpen, Images, Loader2, Sparkles } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileArchive, Folder, FolderOpen, History, Loader2, Database } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useShellHeader } from '../hooks/useShellHeader';
-import { useI18n } from '../i18n';
 import ErrorBanner from '../components/ErrorBanner';
+import { useI18n } from '../i18n';
 
 const SUPPORTED_FORMATS = [
-  'YOLO (Det/Seg/OBB/Pose)',
+  'YOLO',
   'data.yaml',
-  'Roboflow ZIP',
+  'ZIP',
   'COCO',
-  'Hugging Face Parquet/Arrow',
+  'Parquet / Arrow',
   'Pascal VOC',
   'Label Studio',
   'TFRecord',
@@ -40,126 +40,42 @@ export default function Home() {
   };
 
   return (
-    <div className="h-full w-full flex items-center justify-center p-6 overflow-auto">
-      <div className="max-w-3xl w-full space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl w-full">
-          {/* Card 1 — Existing Dataset */}
-          <div className="panel p-5 flex flex-col justify-between transition-colors">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shrink-0">
-                  <FolderOpen size={17} strokeWidth={1.75} />
-                </div>
-                <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
-                  {t('home.existingTitle')}
-                </h2>
-              </div>
-              <p className="mt-2.5 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                {t('home.existingDesc')}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={openDatasetFolder} className="btn-primary">
-                  <FolderOpen size={14} strokeWidth={1.85} />
-                  <span>{t('ws.openDataset')}</span>
-                  <span className="ml-1 text-[11px] font-mono opacity-75">Ctrl+O</span>
-                </button>
-                <button type="button" onClick={openDatasetFile} className="btn-secondary">
-                  <FileArchive size={14} strokeWidth={1.75} />
-                  <span>{t('ws.openFile')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTrySample}
-                  disabled={creatingSample}
-                  className="btn-secondary"
-                >
-                  {creatingSample ? (
-                    <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
-                  ) : (
-                    <Sparkles size={14} strokeWidth={1.75} />
-                  )}
-                  <span>{creatingSample ? t('home.creatingSample') : t('home.trySample')}</span>
-                </button>
-              </div>
-              {sampleError !== null && <ErrorBanner error={sampleError} className="mt-3" />}
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-[var(--border)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">
-              {SUPPORTED_FORMATS.map((fmt) => (
-                <span key={fmt} className="chip">
-                  {fmt}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* Card 2 — Start from Raw Media */}
-          <div className="panel p-5 flex flex-col justify-between transition-colors">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shrink-0">
-                  <Images size={17} strokeWidth={1.75} />
-                </div>
-                <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
-                  {t('home.rawTitle')}
-                </h2>
-              </div>
-              <p className="mt-2.5 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                {t('home.rawDesc')}
-              </p>
-              <div className="mt-4 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={openDatasetFolder}
-                  className="btn-secondary justify-start w-full"
-                >
-                  <Images size={14} strokeWidth={1.75} className="text-[var(--text-secondary)]" />
-                  <span>{t('home.openRawFolder')}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-[var(--border)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">
-              <span className="chip">JPG / PNG / WebP</span>
-            </div>
+    <div className="landing">
+      <section className="welcome">
+        <img src="/vista.svg" alt="" draggable={false}/>
+        <div className="welcome-copy">
+          <h2>{t('start.title')}</h2>
+          <p>{t('start.hint')}</p>
+          <div className="welcome-actions">
+            <button className="btn-primary" onClick={openDatasetFolder}><FolderOpen/>{t('ws.openDataset')}</button>
+            <button className="btn-secondary" onClick={openDatasetFile}><FileArchive/>{t('ws.openFile')}</button>
           </div>
         </div>
-
-        {workspaces.length > 0 && (
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)] mb-1.5 px-0.5">
-              {t('home.recentWorkspaces')}
-            </div>
-            <div className="panel divide-y divide-[var(--border)] overflow-hidden">
-              {workspaces.slice(0, 5).map((ws) => (
-                <button
-                  key={ws.id}
-                  type="button"
-                  onClick={() => {
-                    setCurrentWorkspace(ws);
-                    navigate(ws.detected_format?.type === 'RawImages' ? '/explorer' : '/dashboard');
-                  }}
-                  className="w-full px-3 py-2 text-left hover:bg-[var(--surface-hover)] transition-colors flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Folder size={14} className="text-[var(--text-muted)] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-[var(--text)] truncate">
-                        {ws.name}
-                      </div>
-                      <div className="text-[11.5px] font-mono text-[var(--text-muted)] truncate file-path">
-                        {ws.path}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="chip shrink-0">
-                    {ws.detected_format?.type || t('home.unknown')}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+      </section>
+      <div className="launch-grid">
+        <button className="launch panel" disabled={creatingSample} onClick={handleTrySample}>
+          <i>{creatingSample ? <Loader2 className="animate-spin"/> : <Database/>}</i>
+          <span><strong>{t(creatingSample ? 'home.creatingSample' : 'home.trySample')}</strong><small>{t('start.sample')}</small></span>
+          <ChevronRight/>
+        </button>
+      </div>
+      {sampleError !== null && <ErrorBanner error={sampleError}/>}
+      <section className="recents">
+        <h2><History size={17}/>{t('home.recentWorkspaces')}</h2>
+        {workspaces.length ? <div className="panel">
+          {workspaces.slice(0,5).map(ws =>
+            <button className="recent" key={ws.id} title={ws.path} onClick={() => {
+              setCurrentWorkspace(ws);
+              navigate(ws.detected_format?.type === 'RawImages' ? '/explorer' : '/dashboard');
+            }}>
+              <Folder size={18}/>
+              <span><strong>{ws.name}</strong><small>{ws.path}</small></span>
+              <span className="chip">{ws.detected_format?.type || t('home.unknown')}</span><ArrowUpRight size={15}/>
+            </button>)}
+        </div> : <div className="empty-history"><Folder size={18}/>{t('start.empty')}</div>}
+      </section>
+      <div className="formats"><strong>{t('home.supportedFormats')}</strong>
+        {SUPPORTED_FORMATS.map(fmt => <span key={fmt}>{fmt}</span>)}
       </div>
     </div>
   );

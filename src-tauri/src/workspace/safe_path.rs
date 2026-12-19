@@ -146,10 +146,47 @@ pub fn is_within(root: &Path, candidate: &Path) -> bool {
     cand != root && cand.starts_with(&root)
 }
 
+pub(crate) fn create_unique_output<T>(
+    base: &Path,
+    create: impl Fn(&Path) -> std::io::Result<T>,
+) -> std::io::Result<(PathBuf, T)> {
+    let mut candidate = base.to_path_buf();
+    for index in 1.. {
+        match create(&candidate) {
+            Ok(value) => return Ok((candidate, value)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mut name = base.file_stem().unwrap_or_default().to_os_string();
+                name.push(format!("_{}", index));
+                if let Some(ext) = base.extension() {
+                    name.push(".");
+                    name.push(ext);
+                }
+                candidate = base.with_file_name(name);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn generated_outputs_never_reuse_an_existing_file_or_directory() {
+        let root = std::env::temp_dir().join(format!("dm_outputs_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("splits_123")).unwrap();
+        fs::write(root.join("label_123.json"), "original").unwrap();
+        let (dir, ()) = create_unique_output(&root.join("splits_123"), |p| fs::create_dir(p)).unwrap();
+        let (file, handle) = create_unique_output(&root.join("label_123.json"), |p| fs::File::create_new(p)).unwrap();
+        drop(handle);
+        assert_eq!(dir, root.join("splits_123_1"));
+        assert_eq!(file, root.join("label_123_1.json"));
+        assert_eq!(fs::read_to_string(root.join("label_123.json")).unwrap(), "original");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn sanitize_strips_traversal_and_absolute_paths() {

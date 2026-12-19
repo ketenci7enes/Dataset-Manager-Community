@@ -11,7 +11,7 @@ import {
   Play,
   RefreshCw,
   RotateCw,
-  Sparkles,
+  Blend,
   Sun,
   X,
 } from 'lucide-react';
@@ -28,7 +28,7 @@ const AUGMENT_OPS = [
   { opType: 'Rotate', params: { degrees: 15 }, icon: RotateCw },
   { opType: 'Brightness', params: { factor: 1.3 }, icon: Sun },
   { opType: 'Contrast', params: { factor: 1.3 }, icon: Contrast },
-  { opType: 'Noise', params: { std: 15 }, icon: Sparkles },
+  { opType: 'Noise', params: { std: 15 }, icon: Blend },
   { opType: 'Blur', params: { sigma: 1.5 }, icon: Droplet },
 ] as const;
 
@@ -193,7 +193,7 @@ export default function Augment() {
   const sampleSrc = sampleImage ? resolveLocalSrc(sampleImage.source_path) : null;
 
   return (
-    <div className="h-full grid lg:grid-cols-[420px_1fr] overflow-hidden">
+    <div className="studio grid overflow-hidden">
       <div className="h-full flex flex-col border-r border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
           <div>
@@ -206,6 +206,7 @@ export default function Augment() {
                 return (
                   <button
                     key={op.opType}
+                    title={t("aug.op." + op.opType.toLowerCase())}
                     type="button"
                     onClick={() => addOp(op.opType, op.params)}
                     className="h-[30px] px-2.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] flex items-center gap-1.5 text-[12px] text-[var(--text)] transition-colors"
@@ -416,10 +417,8 @@ export default function Augment() {
               <ErrorBanner error={result.message} />
             ))}
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-              {t('aug.seed')}: {seed}
-            </span>
+          <div className="run-row">
+            <span className="text-[11px] font-mono text-[var(--text-muted)] truncate">{t('aug.seed')}: {seed}</span>
             <button
               type="button"
               onClick={handleRun}
@@ -434,7 +433,7 @@ export default function Augment() {
       </div>
 
       <div className="h-full flex flex-col bg-[var(--bg-subtle)] overflow-hidden">
-        <div className="h-[36px] shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-3 flex items-center justify-between gap-2">
+        <div className="studio-tools shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span className="text-[12.5px] font-semibold text-[var(--text)]">{t('aug.livePreview')}</span>
             <div className="h-[24px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] rounded-[4px] inline-flex items-center text-[11px]">
@@ -573,8 +572,9 @@ export default function Augment() {
           )}
         </div>
 
-        <div className="h-[28px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 flex items-center text-[11.5px] text-[var(--text-muted)] truncate">
-          {t('aug.previewNote')}
+        <div className="h-[26px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 flex items-center text-[11.5px] text-[var(--text-muted)] truncate">
+          <span className="font-mono shrink-0">{sampleImage && sampleImage.width + ' × ' + sampleImage.height + ' · '}{activeOps.length} ops</span>
+          <span className="ml-3 truncate" title={t('aug.previewNote')}>{t('aug.previewNote')}</span>
         </div>
       </div>
     </div>

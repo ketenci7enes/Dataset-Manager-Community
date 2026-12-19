@@ -17,11 +17,11 @@ import {
 import { useDataset } from '../hooks/useDataset';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useOperationStatus } from '../hooks/useOperationStatus';
-import { DetectedFormat, OperationResult } from '../types/dataset';
+import type { ConvertOptions, DetectedFormat, OperationResult } from '../types/dataset';
 import { useI18n } from '../i18n';
 import { readAppSettings } from '../utils/appSettings';
-import ErrorBanner from '../components/ErrorBanner';
 import { OutputResultActions } from '../components/OutputResultActions';
+import ErrorBanner from '../components/ErrorBanner';
 
 type TargetFormatValue = 'YOLO' | 'COCO' | 'VOC' | 'LabelStudio' | 'TFRecord' | 'HuggingFace';
 
@@ -107,16 +107,9 @@ function buildOutputTree(target: TargetFormatValue, filesLabel: string): string 
         `    └── *.jpg  ${filesLabel}`,
       ].join('\n');
     case 'LabelStudio':
-      return [
-        'output/',
-        `└── label_studio_*.json  ${filesLabel}`,
-      ].join('\n');
+      return ['output/', `└── label_studio_*.json  ${filesLabel}`].join('\n');
     case 'TFRecord':
-      return [
-        'output/',
-        '├── label_map.pbtxt',
-        `└── dataset.tfrecord  ${filesLabel}`,
-      ].join('\n');
+      return ['output/', '├── label_map.pbtxt', `└── dataset.tfrecord  ${filesLabel}`].join('\n');
     case 'HuggingFace':
       return [
         'output/',
@@ -142,10 +135,7 @@ export default function Converter() {
     outputPath?: string;
   } | null>(null);
 
-  const selectedFormat = useMemo(
-    () => FORMATS.find((f) => f.value === targetFormat) ?? FORMATS[1],
-    [targetFormat]
-  );
+  const selectedFormat = useMemo(() => FORMATS.find((f) => f.value === targetFormat) ?? FORMATS[1], [targetFormat]);
 
   const sourceFormat = useMemo(() => {
     if (dataset?.images[0]?.source_format?.type) {
@@ -170,14 +160,16 @@ export default function Converter() {
     setResult(null);
     startOperation(`${t('conv.convert')} (${selectedFormat.label})`, {
       totalFiles: dataset.info.total_images,
-      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+      onCancel: () => {
+        invoke('cancel_active_job').catch(() => {});
+      },
     });
     try {
       const target = { type: targetFormat } as DetectedFormat;
       const res = await invoke<OperationResult>('convert_format', {
         source: null,
         targetFormat: target,
-        options: { outputDir, exportZip },
+        options: { outputDir, exportZip } satisfies ConvertOptions,
       });
       if (res.success === false) {
         const msg = t('conv.error', { error: res.message });
@@ -204,9 +196,7 @@ export default function Converter() {
   if (!dataset) {
     return (
       <div className="p-4 max-w-[1320px]">
-        <div className="panel p-8 text-center text-[13px] text-[var(--text-muted)]">
-          {t('conv.noDataset')}
-        </div>
+        <div className="panel p-8 text-center text-[13px] text-[var(--text-muted)]">{t('conv.noDataset')}</div>
       </div>
     );
   }
@@ -217,33 +207,29 @@ export default function Converter() {
   const outputTree = buildOutputTree(targetFormat, filesCountText);
 
   return (
-    <div className="p-4 max-w-[1320px] space-y-4">
-      <div className="grid lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
-        <div className="panel flex flex-col overflow-hidden">
-          <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              {t('conv.detectedSource')}
-            </span>
-            <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
-              <span className="chip text-[var(--text)] font-semibold">{sourceFormat}</span>
-              <span className="text-[var(--text-secondary)]">
-                {dataset.info.total_images.toLocaleString()} {t('status.imagesShort')},{' '}
-                {dataset.info.total_annotations.toLocaleString()} {t('status.annotationsShort')}
-              </span>
-            </div>
-          </div>
-
+    <div className="desk">
+      <div className="source-line px-3.5 py-1 border-b border-[var(--border)] flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-[12px] text-[var(--text-secondary)]">{t('conv.detectedSource')}</span>
+        <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
+          <span className="chip text-[var(--text)] font-semibold">{sourceFormat}</span>
+          <span className="text-[var(--text-secondary)]">
+            {dataset.info.total_images.toLocaleString()} {t('status.imagesShort')},{' '}
+            {dataset.info.total_annotations.toLocaleString()} {t('status.annotationsShort')}
+          </span>
+        </div>
+      </div>
+      <div className="split config">
+        <div className="scroll">
           <div className="p-3.5 space-y-2.5">
-            <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-              {t('conv.targetFormat')}
-            </div>
-            <div className="grid sm:grid-cols-2 gap-2">
+            <div className="text-[12px] font-medium text-[var(--text-secondary)]">{t('conv.targetFormat')}</div>
+            <div className="format-grid">
               {FORMATS.map((fmt) => {
                 const Icon = fmt.icon;
                 const active = targetFormat === fmt.value;
                 return (
                   <button
                     key={fmt.value}
+                    aria-pressed={active}
                     type="button"
                     onClick={() => setTargetFormat(fmt.value)}
                     className={`rounded-[4px] p-2.5 border text-left transition-colors flex items-start gap-2.5 ${
@@ -255,19 +241,13 @@ export default function Converter() {
                     <Icon
                       size={15}
                       strokeWidth={1.75}
-                      className={`shrink-0 mt-0.5 ${
-                        active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-                      }`}
+                      className={`shrink-0 mt-0.5 ${active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[13px] font-medium text-[var(--text)]">
-                          {fmt.label}
-                        </span>
+                        <span className="text-[13px] font-medium text-[var(--text)]">{fmt.label}</span>
                         {fmt.writeOnly && (
-                          <span className="chip text-[10.5px] px-1 py-0">
-                            {t('conv.writeOnly')}
-                          </span>
+                          <span className="chip text-[10.5px] px-1 py-0">{t('conv.writeOnly')}</span>
                         )}
                       </div>
                       <div className="text-[11.5px] font-mono text-[var(--text-muted)] mt-0.5 break-words">
@@ -281,10 +261,7 @@ export default function Converter() {
           </div>
 
           <div className="px-3.5 pb-3.5 space-y-1.5">
-            <label
-              htmlFor="conv-output"
-              className="block text-[12px] font-medium text-[var(--text-secondary)]"
-            >
+            <label htmlFor="conv-output" className="block text-[12px] font-medium text-[var(--text-secondary)]">
               {t('conv.outputDir')}
             </label>
             <div className="flex items-center gap-2">
@@ -296,11 +273,7 @@ export default function Converter() {
                 placeholder={t('conv.selectOutput')}
                 className="input flex-1 min-w-0 font-mono text-[12px]"
               />
-              <button
-                type="button"
-                onClick={handleBrowse}
-                className="btn-secondary"
-              >
+              <button type="button" onClick={handleBrowse} className="btn-secondary">
                 <FolderOpen size={13.5} strokeWidth={1.75} />
                 <span>{t('conv.browse')}</span>
               </button>
@@ -320,8 +293,36 @@ export default function Converter() {
               <span className="text-[11.5px] text-[var(--text-muted)]">{t('conv.exportZipDesc')}</span>
             </label>
           </div>
+        </div>
+        <div className="pane">
+          <div className="scroll p-3.5 space-y-3">
+            <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('conv.previewTitle')}</h3>
 
-          <div className="px-3.5 py-2.5 border-t border-[var(--border)] bg-[var(--bg-subtle)] flex items-center justify-end gap-3">
+            <div className="px-2.5 py-2 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] flex items-center gap-2 font-mono text-[12.5px]">
+              <span className="text-[var(--text-secondary)]">{sourceFormat}</span>
+              <ArrowRight size={13} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
+              <span className="font-semibold text-[var(--text)]">{selectedFormat.label}</span>
+            </div>
+
+            <pre className="p-3 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] font-mono text-[12px] text-[var(--text-secondary)] overflow-x-auto leading-relaxed">
+              {outputTree}
+            </pre>
+
+            <div className="flex items-start gap-2 text-[12px] text-[var(--text-secondary)]">
+              <Info size={14} strokeWidth={1.75} className="text-[var(--text-muted)] shrink-0 mt-0.5" />
+              <span>{t(selectedFormat.noteKey)}</span>
+            </div>
+            {result &&
+              (result.isError ? (
+                <ErrorBanner error={result.message} />
+              ) : (
+                <div role="status" className="font-mono text-[12px] break-words result-ok space-y-2">
+                  <div>{result.message}</div>
+                  <OutputResultActions outputPath={result.outputPath} />
+                </div>
+              ))}
+          </div>
+          <div className="run-row">
             <button
               type="button"
               onClick={handleConvert}
@@ -333,38 +334,7 @@ export default function Converter() {
             </button>
           </div>
         </div>
-
-        <div className="panel p-3.5 space-y-3">
-          <h3 className="text-[13px] font-semibold text-[var(--text)]">
-            {t('conv.previewTitle')}
-          </h3>
-
-          <div className="px-2.5 py-2 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] flex items-center gap-2 font-mono text-[12.5px]">
-            <span className="text-[var(--text-secondary)]">{sourceFormat}</span>
-            <ArrowRight size={13} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
-            <span className="font-semibold text-[var(--text)]">{selectedFormat.label}</span>
-          </div>
-
-          <pre className="p-3 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] font-mono text-[12px] text-[var(--text-secondary)] overflow-x-auto leading-relaxed">
-            {outputTree}
-          </pre>
-
-          <div className="flex items-start gap-2 text-[12px] text-[var(--text-secondary)]">
-            <Info size={14} strokeWidth={1.75} className="text-[var(--text-muted)] shrink-0 mt-0.5" />
-            <span>{t(selectedFormat.noteKey)}</span>
-          </div>
-        </div>
       </div>
-
-      {result &&
-        (result.isError ? (
-          <ErrorBanner error={result.message} />
-        ) : (
-          <div role="status" className="font-mono text-[12px] break-words result-ok space-y-2">
-            <div>{result.message}</div>
-            <OutputResultActions outputPath={result.outputPath} />
-          </div>
-        ))}
     </div>
   );
 }

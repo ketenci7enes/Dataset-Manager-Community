@@ -1,3 +1,4 @@
+import { uiZoom } from '../utils/appSettings';
 import { useState, useEffect, useMemo, useRef, useCallback, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
@@ -80,6 +81,7 @@ function useThumbnails(imagePaths: string[]) {
             imagePaths: chunk,
             maxSize: 200,
           });
+          if (!Array.isArray(results)) throw new Error("Invalid thumbnail response");
           if (cancelled) return;
           activeChunk = [];
           setThumbnails((prev) => {
@@ -116,7 +118,7 @@ function useThumbnails(imagePaths: string[]) {
 
 export default function Explorer() {
   const { currentWorkspace } = useWorkspace();
-  const { dataset, loading, error, scanWorkspace, progress, images, setDataset, removeImages } = useDataset();
+  const { dataset, loading, error, progress, images, setDataset, removeImages } = useDataset();
   const { showUndoTrash } = useOperationStatus();
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -154,13 +156,6 @@ export default function Explorer() {
     setFilterDrafts(false);
     lastSelectedIdRef.current = null;
   }, [workspacePath]);
-
-  useEffect(() => {
-    if (!workspacePath) return;
-    if (!dataset || dataset.info.path !== workspacePath) {
-      scanWorkspace(workspacePath, { emitProgress: true });
-    }
-  }, [workspacePath, dataset, scanWorkspace]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 300);
@@ -319,11 +314,7 @@ export default function Explorer() {
         setContextMenu(null);
         return;
       }
-      if (confirmDeleteImages.length > 0) {
-        return;
-      }
-      if (selectedImage) {
-        setSelectedImage(null);
+      if (confirmDeleteImages.length > 0 || selectedImage) {
         return;
       }
       if (selectionMode || selectedIds.size > 0) {
@@ -403,7 +394,7 @@ export default function Explorer() {
       });
       removeImages(res.removedIds);
       if (res.trashBatchId) {
-        showUndoTrash(res.trashBatchId, res.trashedCount || idsToDelete.length);
+        showUndoTrash(res.trashBatchId, res.removedIds.length);
       }
       setSelectedIds((prev) => {
         const next = new Set(prev);
@@ -515,7 +506,7 @@ export default function Explorer() {
   if (loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-[var(--bg)] gap-3 px-4">
-        <Loader2 size={24} strokeWidth={1.75} className="animate-spin text-[var(--accent)]" />
+        <span className="text-muted">{t('status.scanning')}</span>
         <div className="text-[12.5px] font-mono text-[var(--text-secondary)]">
           {progress
             ? t('exp.scanning', { current: progress.current, total: progress.total, stage: progress.stage })
@@ -537,7 +528,7 @@ export default function Explorer() {
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-[var(--bg)]">
-      <div className="h-[40px] shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 flex items-center justify-between gap-2.5">
+      <div className="browse-bar shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-[12px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
             {filteredImages.length.toLocaleString()} / {images.length.toLocaleString()}
@@ -614,7 +605,7 @@ export default function Explorer() {
             <option value="ann_asc">{t('exp.sort.annAsc')}</option>
           </select>
 
-          <div className="h-[28px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] rounded-[4px] inline-flex items-center">
+          <div className="h-[32px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] rounded-[4px] inline-flex items-center">
             {(['S', 'M', 'L'] as const).map((d) => (
               <button
                 key={d}
@@ -664,7 +655,7 @@ export default function Explorer() {
       </div>
 
       {(selectionMode || selectedIds.size > 0) && (
-        <div className="h-[34px] shrink-0 border-b border-[var(--border)] bg-[var(--accent-soft)] px-3.5 flex items-center justify-between gap-3 text-[12px]">
+        <div className="selection-bar shrink-0 border-b border-[var(--border)] bg-[var(--accent-soft)] px-3.5 flex items-center justify-between gap-3 text-[12px]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-mono tabular-nums font-medium text-[var(--text)]">
               {t('exp.selectedCount', { count: selectedIds.size.toLocaleString() })}
@@ -766,7 +757,7 @@ export default function Explorer() {
       </div>
 
       {totalPages > 1 && (
-        <div className="h-[32px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3.5 flex items-center justify-between text-[12px] font-mono tabular-nums">
+        <div className="h-[30px] shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3.5 flex items-center justify-between text-[12px] font-mono tabular-nums">
           <span className="text-[var(--text-secondary)]">
             {t('exp.pageOf', {
               page: currentPage,
@@ -1080,9 +1071,9 @@ function AnnotationSvgOverlay({
     : compact
       ? Math.max(w, h) * 0.012
       : Math.max(w, h) * 0.006;
-  const handleSize = invPx ? 10 * invPx : Math.max(w, h) * 0.018;
+  const handleSize = invPx ? 6 * invPx : Math.max(w, h) * 0.018;
   const handleHalf = handleSize / 2;
-  const handleHitSize = invPx ? 18 * invPx : handleSize * 1.7;
+  const handleHitSize = invPx ? 24 * invPx : handleSize * 1.7;
   const handleHitHalf = handleHitSize / 2;
 
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -1513,7 +1504,7 @@ function ImageTile({
           aria-pressed={checked}
           className={`w-4 h-4 rounded-[3px] border flex items-center justify-center absolute top-1.5 left-1.5 transition-opacity ${
             checked
-              ? 'bg-[var(--accent)] border-[var(--accent)] text-[#121315] opacity-100'
+              ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] opacity-100'
               : selectionMode
                 ? 'bg-black/55 border-white/75 text-transparent opacity-100'
                 : 'bg-black/55 border-white/75 text-transparent opacity-0 group-hover:opacity-100 focus:opacity-100'
@@ -1522,7 +1513,7 @@ function ImageTile({
           <Check size={11} strokeWidth={2.5} />
         </button>
       </div>
-      <div className="h-[26px] px-2 bg-[var(--surface)] border-t border-[var(--border)] flex items-center justify-between gap-1.5">
+      <div className="h-[22px] px-2 bg-[var(--bg-elevated)] border-t border-[var(--border)] flex items-center justify-between gap-1.5">
         <span
           className="text-[11.5px] font-mono text-[var(--text)] truncate"
           title={image.file_name}
@@ -1570,6 +1561,7 @@ function ImageDetailModal({
   const isYolo = image.source_format.type === 'YOLO';
 
   const [draftAnns, setDraftAnns] = useState<UnifiedAnnotation[]>(image.annotations);
+  const [overlayVisible, setOverlayVisible] = useState(true);
   const [selectedAnnId, setSelectedAnnId] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<UnifiedAnnotation[][]>([]);
   const [saving, setSaving] = useState(false);
@@ -1654,8 +1646,7 @@ function ImageDetailModal({
     const el = viewportRef.current;
     if (!el) return;
     const measure = () => {
-      const rect = el.getBoundingClientRect();
-      setViewportSize({ vw: rect.width, vh: rect.height });
+      setViewportSize({ vw: el.clientWidth, vh: el.clientHeight });
     };
     measure();
     const ro = new ResizeObserver((entries) => {
@@ -1683,8 +1674,8 @@ function ImageDetailModal({
         return;
       }
       const vpRect = viewportEl.getBoundingClientRect();
-      const cx = e.clientX - (vpRect.left + vpRect.width / 2);
-      const cy = e.clientY - (vpRect.top + vpRect.height / 2);
+      const cx = (e.clientX - vpRect.left - vpRect.width / 2) / uiZoom();
+      const cy = (e.clientY - vpRect.top - vpRect.height / 2) / uiZoom();
       const ratio = nextZoom / currZoom;
       const nextPanX = cx - (cx - currPan.x) * ratio;
       const nextPanY = cy - (cy - currPan.y) * ratio;
@@ -2047,8 +2038,8 @@ function ImageDetailModal({
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const pd = panDragRef.current;
     if (!pd || e.pointerId !== pd.pointerId) return;
-    const dx = e.clientX - pd.startX;
-    const dy = e.clientY - pd.startY;
+    const dx = (e.clientX - pd.startX) / uiZoom();
+    const dy = (e.clientY - pd.startY) / uiZoom();
     if (!pd.didMove && Math.hypot(dx, dy) >= 3) {
       pd.didMove = true;
     }
@@ -2083,10 +2074,10 @@ function ImageDetailModal({
       onClose={onClose}
       ariaLabel={image.file_name}
       closeOnEscape={true}
-      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4"
-      panelClassName="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] w-[95vw] max-w-[1440px] h-[92vh] flex flex-col shadow-md overflow-hidden"
+      overlayClassName="fixed inset-0 z-50"
+      panelClassName="studio-dialog"
     >
-        <div className="h-[44px] px-3.5 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
+        <div className="h-[36px] px-3.5 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h3 className="font-mono text-[13px] font-medium text-[var(--text)] truncate min-w-0">
               {image.file_name}
@@ -2101,6 +2092,49 @@ function ImageDetailModal({
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => zoomByFactor(1 / 1.25)}
+                disabled={zoom <= 1}
+                className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
+                title={`${t('exp.zoomOut')} (-)`}
+                aria-label={t('exp.zoomOut')}
+              >
+                <ZoomOut size={13} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                onClick={resetZoom}
+                className="px-1.5 h-[24px] rounded-[3px] text-[11px] font-mono tabular-nums text-[var(--text)] hover:bg-[var(--bg-subtle)] transition-colors"
+                title={`${t('exp.zoomReset')} (0)`}
+                aria-label={t('exp.zoomReset')}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomByFactor(1.25)}
+                disabled={zoom >= 8}
+                className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
+                title={`${t('exp.zoomIn')} (+)`}
+                aria-label={t('exp.zoomIn')}
+              >
+                <ZoomIn size={13} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                onClick={resetZoom}
+                className="icon-btn h-[24px] w-[24px]"
+                title={`${t('exp.zoomReset')} (0)`}
+                aria-label={t('exp.zoomReset')}
+              >
+                <Maximize2 size={12.5} strokeWidth={1.75} />
+              </button>
+            <button className={overlayVisible ? 'icon-btn-active' : 'icon-btn'} aria-pressed={overlayVisible}
+              aria-label={t('exp.bboxToggle')} title={t('exp.bboxToggle')}
+              onClick={() => { setOverlayVisible(!overlayVisible); setSelectedAnnId(null); }}>
+              <Scan size={14}/>
+            </button>
             <button
               type="button"
               onClick={() => hasPrev && onSelectImage(filteredImages[currentIdx - 1])}
@@ -2180,7 +2214,7 @@ function ImageDetailModal({
                 className="block w-full h-full select-none pointer-events-none"
                 draggable={false}
               />
-              <AnnotationSvgOverlay
+              {overlayVisible && <AnnotationSvgOverlay
                 annotations={draftAnns}
                 width={imgW}
                 height={imgH}
@@ -2206,8 +2240,8 @@ function ImageDetailModal({
                   );
                   persistAnnotations(nextAnns, true, snapshot);
                 }}
-              />
-              {draftAnns.map((ann: UnifiedAnnotation, idx: number) => {
+              />}
+              {overlayVisible && draftAnns.map((ann: UnifiedAnnotation, idx: number) => {
                 const cat = dataset.categories.find((c) => c.id === ann.category_id);
                 const bbox = ann.bbox;
                 const color = cat?.color || '#e8833a';
@@ -2235,52 +2269,8 @@ function ImageDetailModal({
               })}
             </div>
 
-            <div
-              className="absolute bottom-3 left-3 z-20 flex items-center gap-1 px-1.5 py-1 rounded-[5px] bg-[var(--surface)]/90 backdrop-blur border border-[var(--border)] shadow-sm"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => zoomByFactor(1 / 1.25)}
-                disabled={zoom <= 1}
-                className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
-                title={`${t('exp.zoomOut')} (-)`}
-                aria-label={t('exp.zoomOut')}
-              >
-                <ZoomOut size={13} strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                onClick={resetZoom}
-                className="px-1.5 h-[24px] rounded-[3px] text-[11px] font-mono tabular-nums text-[var(--text)] hover:bg-[var(--bg-subtle)] transition-colors"
-                title={`${t('exp.zoomReset')} (0)`}
-                aria-label={t('exp.zoomReset')}
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => zoomByFactor(1.25)}
-                disabled={zoom >= 8}
-                className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
-                title={`${t('exp.zoomIn')} (+)`}
-                aria-label={t('exp.zoomIn')}
-              >
-                <ZoomIn size={13} strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                onClick={resetZoom}
-                className="icon-btn h-[24px] w-[24px]"
-                title={`${t('exp.zoomReset')} (0)`}
-                aria-label={t('exp.zoomReset')}
-              >
-                <Maximize2 size={12.5} strokeWidth={1.75} />
-              </button>
-            </div>
           </div>
-          <div className="w-full md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-[var(--border)] bg-[var(--surface)] p-3.5 overflow-y-auto max-h-[40vh] md:max-h-none flex flex-col gap-2.5">
+          <div className="inspector w-full md:w-[300px] shrink-0 border-t md:border-t-0 md:border-l border-[var(--border)] bg-[var(--surface)] p-3.5 overflow-y-auto max-h-[40vh] md:max-h-none flex flex-col gap-2.5">
             <div className="flex flex-col gap-1.5 pb-2 border-b border-[var(--border)]">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-[12.5px] font-semibold text-[var(--text)]">
@@ -2416,7 +2406,7 @@ function ImageDetailModal({
                       <button
                         type="button"
                         aria-pressed={isSelected}
-                        onClick={() => setSelectedAnnId(ann.id)}
+                        onClick={() => { setOverlayVisible(true); setSelectedAnnId(ann.id); }}
                         className="w-full min-w-0 flex flex-col gap-0.5 px-1.5 py-1 rounded-[3px] text-left cursor-pointer hover:bg-[var(--surface)]/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                       >
                         <span className="w-full flex items-center justify-between gap-1.5 min-w-0">

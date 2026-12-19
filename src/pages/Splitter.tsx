@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Search, ShieldCheck, Split } from 'lucide-react';
 import { useDataset } from '../hooks/useDataset';
 import { useOperationStatus } from '../hooks/useOperationStatus';
 import { useI18n } from '../i18n';
-import { OperationResult } from '../types/dataset';
+import type { DetectedFormat, SplitConfig, OperationResult } from '../types/dataset';
 import { OutputResultActions } from '../components/OutputResultActions';
 import ErrorBanner from '../components/ErrorBanner';
 
@@ -23,13 +23,27 @@ const RATIO_FIELDS = [
 const STRATEGIES = ['Random', 'Stratified', 'BySource'] as const;
 const EXPORT_FORMATS = ['YOLO', 'COCO', 'VOC', 'LabelStudio', 'HuggingFace'] as const;
 
+
+
+function estimateSplit(count: number, ratios: { train: number; val: number; test: number }) {
+  const weights = RATIO_FIELDS.map(({ key }) => Math.round(ratios[key] * 1_000_000));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (!total) return [0, 0, 0];
+  const scaled = weights.map((weight) => weight * count);
+  const counts = scaled.map((value) => Math.floor(value / total));
+  const remaining = count - counts.reduce((sum, value) => sum + value, 0);
+  const order = [0, 1, 2].sort((a, b) => (scaled[b] % total) - (scaled[a] % total));
+  for (const index of order.slice(0, remaining)) counts[index] += 1;
+  return counts;
+}
+
 export default function Splitter() {
   const { dataset } = useDataset();
   const { startOperation, finishOperation } = useOperationStatus();
   const { t } = useI18n();
   const [ratios, setRatios] = useState({ train: 0.7, val: 0.2, test: 0.1 });
   const [strategy, setStrategy] = useState<'Random' | 'Stratified' | 'BySource'>('Stratified');
-  const [outputFormats, setOutputFormats] = useState<string[]>(['YOLO', 'COCO']);
+  const [outputFormats, setOutputFormats] = useState<(typeof EXPORT_FORMATS)[number][]>(['YOLO', 'COCO']);
   const [seed, setSeed] = useState(42);
   const [similarityAware, setSimilarityAware] = useState(false);
   const [similarityHamming, setSimilarityHamming] = useState(6);
@@ -48,17 +62,20 @@ export default function Splitter() {
   const totalOk = Math.abs(totalRatio - 1) < 0.01;
   const barDenom = Math.max(1, totalRatio);
 
+
   const handleSplit = useCallback(async () => {
     if (!dataset || splitting || !totalOk || outputFormats.length === 0) return;
     const validSeed = Number.isFinite(seed) && seed >= 0 ? seed : 42;
     const validHamming = Math.min(
       12,
-      Math.max(2, Number.isFinite(similarityHamming) ? Math.round(similarityHamming) : 6),
+      Math.max(2, Number.isFinite(similarityHamming) ? Math.round(similarityHamming) : 6)
     );
     setSplitting(true);
     setResult(null);
     startOperation(t('split.splitting'), {
-      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+      onCancel: () => {
+        invoke('cancel_active_job').catch(() => {});
+      },
     });
     try {
       const res = await invoke<OperationResult>('split_dataset', {
@@ -66,11 +83,11 @@ export default function Splitter() {
         config: {
           ratios: { train: ratios.train, val: ratios.val, test: ratios.test },
           strategy,
-          outputFormats: outputFormats.map((f) => ({ type: f })),
+          outputFormats: outputFormats.map((f) => ({ type: f }) as DetectedFormat),
           seed: validSeed,
           similarityAware,
           similarityHamming: similarityAware ? validHamming : undefined,
-        },
+        } satisfies SplitConfig,
       });
       setResult(res);
       finishOperation(res.message, res.success ? 'success' : 'error');
@@ -96,33 +113,21 @@ export default function Splitter() {
     t,
   ]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        if (!splitting && totalOk && outputFormats.length > 0 && dataset) {
-          e.preventDefault();
-          handleSplit();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [splitting, totalOk, outputFormats.length, dataset, handleSplit]);
-
   const classRows = useMemo(() => {
     if (!dataset) return [];
     const query = classSearch.trim().toLowerCase();
     return dataset.categories
       .map((cat) => {
         const count = dataset.info.class_distribution[cat.name] || 0;
+        const [estTrain, estVal, estTest] = estimateSplit(count, ratios);
         return {
           id: cat.id,
           name: cat.name,
           color: cat.color,
           count,
-          estTrain: Math.round(count * ratios.train),
-          estVal: Math.round(count * ratios.val),
-          estTest: Math.round(count * ratios.test),
+          estTrain,
+          estVal,
+          estTest,
         };
       })
       .filter((row) => (!query ? true : row.name.toLowerCase().includes(query)));
@@ -143,7 +148,7 @@ export default function Splitter() {
         acc.test += row.estTest;
         return acc;
       },
-      { count: 0, train: 0, val: 0, test: 0 },
+      { count: 0, train: 0, val: 0, test: 0 }
     );
   }, [classRows]);
 
@@ -166,10 +171,7 @@ export default function Splitter() {
     >
       <td className="px-3.5 py-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: row.color }}
-          />
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: row.color }} />
           <span className="font-mono text-[12.5px] text-[var(--text)] truncate">{row.name}</span>
         </div>
       </td>
@@ -189,9 +191,9 @@ export default function Splitter() {
   );
 
   return (
-    <div className="p-4 max-w-[1360px]">
-      <div className="grid lg:grid-cols-[440px_1fr] gap-4 items-start">
-        <div className="panel flex flex-col overflow-hidden">
+    <div className="split ratios">
+      <div className="pane">
+        <div className="scroll">
           <div className="p-3.5 space-y-4">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -232,7 +234,7 @@ export default function Splitter() {
                 </div>
               </div>
 
-              <div className="h-[8px] w-full rounded-[4px] bg-[var(--bg-subtle)] overflow-hidden flex">
+              <div className="h-[6px] w-full rounded-[2px] bg-[var(--bg-subtle)] overflow-hidden flex">
                 {RATIO_FIELDS.map((field) => (
                   <div
                     key={field.key}
@@ -250,10 +252,7 @@ export default function Splitter() {
                       className="w-24 flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)] truncate"
                       title={t(`split.ratio.${field.key}`)}
                     >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: field.dotColor }}
-                      />
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: field.dotColor }} />
                       <span className="truncate">{t(`split.ratio.${field.key}`)}</span>
                     </label>
                     <input
@@ -285,10 +284,8 @@ export default function Splitter() {
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-                {t('split.strategy')}
-              </div>
-              <div className="space-y-1.5">
+              <div className="text-[12px] font-medium text-[var(--text-secondary)]">{t('split.strategy')}</div>
+              <div className="strategies">
                 {STRATEGIES.map((s) => {
                   const active = strategy === s;
                   return (
@@ -341,17 +338,12 @@ export default function Splitter() {
                     <ShieldCheck size={13.5} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
                     <span>{t('split.similarityAware')}</span>
                   </div>
-                  <div className="text-[11.5px] text-[var(--text-secondary)]">
-                    {t('split.similarityAwareDesc')}
-                  </div>
+                  <div className="text-[11.5px] text-[var(--text-secondary)]">{t('split.similarityAwareDesc')}</div>
                 </div>
               </label>
               {similarityAware && (
                 <div className="mt-2 pt-2 border-t border-[var(--border)] pl-6 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="split-similarity-hamming"
-                    className="text-[12px] text-[var(--text-secondary)]"
-                  >
+                  <label htmlFor="split-similarity-hamming" className="text-[12px] text-[var(--text-secondary)]">
                     {t('split.similarityHamming')}
                   </label>
                   <input
@@ -362,9 +354,7 @@ export default function Splitter() {
                     value={similarityHamming}
                     onChange={(e) => {
                       const v = parseInt(e.target.value, 10);
-                      setSimilarityHamming(
-                        Number.isFinite(v) ? Math.min(12, Math.max(2, v)) : 6,
-                      );
+                      setSimilarityHamming(Number.isFinite(v) ? Math.min(12, Math.max(2, v)) : 6);
                     }}
                     className="input h-[26px] w-16 px-1.5 text-right font-mono tabular-nums text-[12px]"
                   />
@@ -385,7 +375,7 @@ export default function Splitter() {
                         checked={outputFormats.includes(f)}
                         onChange={(e) =>
                           setOutputFormats((prev) =>
-                            e.target.checked ? [...prev, f] : prev.filter((x) => x !== f),
+                            e.target.checked ? [...prev, f] : prev.filter((x) => x !== f)
                           )
                         }
                         className="accent-[var(--accent)] cursor-pointer"
@@ -418,16 +408,11 @@ export default function Splitter() {
             </div>
           </div>
 
-          {result && (
-            result.success ? (
-              <div
-                role="status"
-                className="result-ok m-3.5 mt-0 font-mono text-[12px] space-y-2"
-              >
+          {result &&
+            (result.success ? (
+              <div role="status" className="result-ok m-3.5 mt-0 font-mono text-[12px] space-y-2">
                 <div className="break-words">{result.message}</div>
-                {result.outputPath && (
-                  <div className="text-[11px] break-all selectable">{result.outputPath}</div>
-                )}
+                {result.outputPath && <div className="text-[11px] break-all selectable">{result.outputPath}</div>}
                 <OutputResultActions outputPath={result.outputPath} />
                 {result.splitInfo && (
                   <div className="pt-1 border-t border-[var(--border)] space-y-1.5">
@@ -455,116 +440,107 @@ export default function Splitter() {
               </div>
             ) : (
               <ErrorBanner error={result.message} className="m-3.5 mt-0" />
-            )
-          )}
-
-          <div className="px-3.5 py-2.5 border-t border-[var(--border)] bg-[var(--bg-subtle)] flex items-center justify-between gap-2">
-            <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+Enter</span>
-            <button
-              type="button"
-              onClick={handleSplit}
-              disabled={splitting || !totalOk || outputFormats.length === 0}
-              className="btn-primary h-[28px] px-3 text-[12px]"
-            >
-              <Split size={13.5} strokeWidth={1.75} />
-              <span>{splitting ? t('split.splitting') : t('split.run')}</span>
-            </button>
-          </div>
+            ))}
         </div>
+        <div className="run-row">
+          <button
+            type="button"
+            onClick={handleSplit}
+            disabled={splitting || !totalOk || outputFormats.length === 0}
+            className="btn-primary h-[28px] px-3 text-[12px]"
+          >
+            <Split size={13.5} strokeWidth={1.75} />
+            <span>{splitting ? t('split.splitting') : t('split.run')}</span>
+          </button>
+        </div>
+      </div>
 
-        <div className="panel overflow-hidden">
-          <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('split.distTitle')}</h3>
-            <div className="flex items-center gap-3">
-              <label className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={hideEmpty}
-                  onChange={(e) => setHideEmpty(e.target.checked)}
-                  className="accent-[var(--accent)] cursor-pointer"
-                />
-                <span>{t('dash.table.hideEmpty')}</span>
-              </label>
-              <div className="relative">
-                <Search
-                  size={13}
-                  strokeWidth={1.75}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
-                />
-                <input
-                  type="text"
-                  value={classSearch}
-                  onChange={(e) => setClassSearch(e.target.value)}
-                  placeholder={t('dash.table.search')}
-                  aria-label={t('dash.table.search')}
-                  className="input h-[26px] pl-7 w-40 font-mono text-[12px]"
-                />
-              </div>
+      <div className="pane">
+        <div className="panel-head border-b border-[var(--border)] flex items-center justify-between gap-2 flex-wrap">
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('split.distTitle')}</h3>
+          <div className="flex items-center gap-3">
+            <label className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={hideEmpty}
+                onChange={(e) => setHideEmpty(e.target.checked)}
+                className="accent-[var(--accent)] cursor-pointer"
+              />
+              <span>{t('dash.table.hideEmpty')}</span>
+            </label>
+            <div className="relative">
+              <Search
+                size={13}
+                strokeWidth={1.75}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
+              />
+              <input
+                type="text"
+                value={classSearch}
+                onChange={(e) => setClassSearch(e.target.value)}
+                placeholder={t('dash.table.search')}
+                aria-label={t('dash.table.search')}
+                className="input h-[26px] pl-7 w-40 font-mono text-[12px]"
+              />
             </div>
           </div>
-
-          {dataset.categories.length === 0 ? (
-            <p className="text-center text-[var(--text-muted)] py-8 text-[12.5px]">
-              {t('dash.noClasses')}
-            </p>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[12.5px]">
-                  <thead>
-                    <tr className="bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-muted)]">
-                      <th className="px-3.5 py-2 text-left">{t('split.col.class')}</th>
-                      <th className="px-3.5 py-2 text-right">{t('split.col.count')}</th>
-                      <th className="px-3.5 py-2 text-right">{t('split.col.train')}</th>
-                      <th className="px-3.5 py-2 text-right">{t('split.col.val')}</th>
-                      <th className="px-3.5 py-2 text-right">{t('split.col.test')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleRows.map((row) => renderRow(row, row.count === 0))}
-                    {showCollapsibleEmpty &&
-                      showEmptyExpanded &&
-                      emptyRows.map((row) => renderRow(row, true))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t border-[var(--border-strong)] bg-[var(--bg-subtle)] font-mono tabular-nums font-semibold text-[12px] text-[var(--text)]">
-                      <td className="px-3.5 py-2 text-left">{t('split.total')}</td>
-                      <td className="px-3.5 py-2 text-right">{totals.count.toLocaleString()}</td>
-                      <td className="px-3.5 py-2 text-right">~{totals.train.toLocaleString()}</td>
-                      <td className="px-3.5 py-2 text-right">~{totals.val.toLocaleString()}</td>
-                      <td className="px-3.5 py-2 text-right">~{totals.test.toLocaleString()}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-
-              {visibleRows.length === 0 && !showCollapsibleEmpty && (
-                <p className="text-center text-[var(--text-muted)] py-6 text-[12px]">
-                  {t('dash.noClasses')}
-                </p>
-              )}
-
-              {showCollapsibleEmpty && (
-                <button
-                  type="button"
-                  onClick={() => setShowEmptyExpanded((prev) => !prev)}
-                  className="w-full px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
-                >
-                  {showEmptyExpanded ? (
-                    <ChevronDown size={13} strokeWidth={1.75} />
-                  ) : (
-                    <ChevronRight size={13} strokeWidth={1.75} />
-                  )}
-                  <span>
-                    {showEmptyExpanded
-                      ? t('dash.table.collapseEmpty', { count: emptyRows.length })
-                      : t('dash.table.showEmpty', { count: emptyRows.length })}
-                  </span>
-                </button>
-              )}
-            </>
-          )}
         </div>
+
+        {dataset.categories.length === 0 ? (
+          <p className="text-center text-[var(--text-muted)] py-8 text-[12.5px]">{t('dash.noClasses')}</p>
+        ) : (
+          <>
+            <div className="scroll">
+              <table className="w-full border-collapse text-[12.5px]">
+                <thead>
+                  <tr className="bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <th className="px-3.5 py-2 text-left">{t('split.col.class')}</th>
+                    <th className="px-3.5 py-2 text-right">{t('split.col.count')}</th>
+                    <th className="px-3.5 py-2 text-right">{t('split.col.train')}</th>
+                    <th className="px-3.5 py-2 text-right">{t('split.col.val')}</th>
+                    <th className="px-3.5 py-2 text-right">{t('split.col.test')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((row) => renderRow(row, row.count === 0))}
+                  {showCollapsibleEmpty && showEmptyExpanded && emptyRows.map((row) => renderRow(row, true))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-[var(--border-strong)] bg-[var(--bg-subtle)] font-mono tabular-nums font-semibold text-[12px] text-[var(--text)]">
+                    <td className="px-3.5 py-2 text-left">{t('split.total')}</td>
+                    <td className="px-3.5 py-2 text-right">{totals.count.toLocaleString()}</td>
+                    <td className="px-3.5 py-2 text-right">~{totals.train.toLocaleString()}</td>
+                    <td className="px-3.5 py-2 text-right">~{totals.val.toLocaleString()}</td>
+                    <td className="px-3.5 py-2 text-right">~{totals.test.toLocaleString()}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {visibleRows.length === 0 && !showCollapsibleEmpty && (
+              <p className="text-center text-[var(--text-muted)] py-6 text-[12px]">{t('dash.noClasses')}</p>
+            )}
+
+            {showCollapsibleEmpty && (
+              <button
+                type="button"
+                onClick={() => setShowEmptyExpanded((prev) => !prev)}
+                className="w-full px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
+              >
+                {showEmptyExpanded ? (
+                  <ChevronDown size={13} strokeWidth={1.75} />
+                ) : (
+                  <ChevronRight size={13} strokeWidth={1.75} />
+                )}
+                <span>
+                  {showEmptyExpanded
+                    ? t('dash.table.collapseEmpty', { count: emptyRows.length })
+                    : t('dash.table.showEmpty', { count: emptyRows.length })}
+                </span>
+              </button>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

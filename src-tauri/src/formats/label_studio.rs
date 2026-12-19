@@ -578,7 +578,16 @@ pub fn export_label_studio_with_progress(
         }
     }
 
-    fs::write(&output_file, serde_json::to_string_pretty(&tasks)?)?;
+    let content = serde_json::to_vec_pretty(&tasks)?;
+    let (output_file, mut file) = crate::workspace::safe_path::create_unique_output(
+        &output_file,
+        |path| fs::File::create_new(path),
+    )?;
+    if let Err(error) = std::io::Write::write_all(&mut file, &content) {
+        drop(file);
+        let _ = fs::remove_file(&output_file);
+        return Err(error.into());
+    }
 
     Ok(output_file.to_string_lossy().to_string())
 }

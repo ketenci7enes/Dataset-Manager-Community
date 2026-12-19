@@ -146,10 +146,10 @@ export interface LSExportConfig {
 }
 
 export interface OrganizeConfig {
-  naming_template: string;
-  create_class_folders: boolean;
-  conflict_strategy: 'Skip' | 'Overwrite' | 'AutoRename';
-  dry_run: boolean;
+  namingTemplate: string;
+  createClassFolders: boolean;
+  conflictStrategy: 'Skip' | 'Overwrite' | 'AutoRename';
+  dryRun: boolean;
 }
 
 export interface MixSource {
@@ -159,10 +159,10 @@ export interface MixSource {
 }
 
 export interface MixConfig {
-  sources: MixSource[];
+  sources?: MixSource[];
   strategy: 'Concatenate' | 'Stratified' | 'Balanced';
-  output_format: DetectedFormat;
-  balance_classes: boolean;
+  outputFormat: DetectedFormat;
+  balanceClasses: boolean;
 }
 
 export interface AugmentOp {
@@ -185,7 +185,7 @@ export interface SplitRatios {
 export interface SplitConfig {
   ratios: SplitRatios;
   strategy: 'Random' | 'Stratified' | 'BySource' | 'ByDate';
-  output_formats: DetectedFormat[];
+  outputFormats: DetectedFormat[];
   seed: number;
   similarityAware?: boolean;
   similarityHamming?: number;

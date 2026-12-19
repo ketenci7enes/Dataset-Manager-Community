@@ -15,16 +15,7 @@ function getHeatmapFill(count: number, maxCount: number): string {
     return 'transparent';
   }
   const intensity = Math.min(1, Math.max(0, count / maxCount));
-  if (intensity <= 0.6) {
-    const alpha = 0.22 + (intensity / 0.6) * 0.56;
-    return `rgba(232, 131, 58, ${alpha.toFixed(3)})`;
-  }
-  const highT = (intensity - 0.6) / 0.4;
-  const r = Math.round(232 + (239 - 232) * highT);
-  const g = Math.round(131 + (68 - 131) * highT);
-  const b = Math.round(58 + (68 - 58) * highT);
-  const alpha = 0.78 + highT * 0.18;
-  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+  return 'rgb(var(--rgb-accent) / ' + (0.12 + 0.88 * Math.sqrt(intensity)).toFixed(3) + ')';
 }
 
 export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps) {
@@ -157,14 +148,14 @@ export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps)
       label: t('dash.bbox.medium'),
       count: analytics.mediumCount,
       pct: analytics.mediumPct,
-      color: '#3b82f6',
+      color: 'var(--text-muted)',
     },
     {
       key: 'large',
       label: t('dash.bbox.large'),
       count: analytics.largeCount,
       pct: analytics.largePct,
-      color: '#2ea066',
+      color: 'var(--text-secondary)',
     },
   ];
 
@@ -174,7 +165,7 @@ export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps)
       label: t('dash.bbox.tall'),
       count: analytics.tallCount,
       pct: analytics.tallPct,
-      color: '#8b5cf6',
+      color: 'var(--text-secondary)',
     },
     {
       key: 'square',
@@ -188,7 +179,7 @@ export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps)
       label: t('dash.bbox.wide'),
       count: analytics.wideCount,
       pct: analytics.widePct,
-      color: '#3b82f6',
+      color: 'var(--text-muted)',
     },
   ];
 
@@ -196,7 +187,7 @@ export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps)
     <section className="panel overflow-hidden">
       <div className="panel-head flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <BarChart3 size={15} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
+          <BarChart3 size={15} strokeWidth={1.75} className="text-[var(--text-muted)] shrink-0" />
           <h2 className="text-[13px] font-semibold text-[var(--text)] truncate">
             {t('dash.bbox.title')}
           </h2>
@@ -217,7 +208,7 @@ export default function BBoxAnalyticsPanel({ dataset }: BBoxAnalyticsPanelProps)
         </select>
       </div>
 
-      <div className="p-3.5 grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="box-stats">
         <div className="p-3 rounded-[5px] bg-[var(--bg-subtle)] border border-[var(--border)] flex flex-col justify-between gap-3">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">

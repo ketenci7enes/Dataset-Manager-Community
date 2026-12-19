@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 300" fill="none">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ffdfac"/><stop offset=".55" stop-color="#ffedcf"/><stop offset="1" stop-color="#ffa270"/></linearGradient>
+ <linearGradient id="water" x2="0" y2="1"><stop stop-color="#ffe5b5"/><stop offset="1" stop-color="#e68c67"/></linearGradient>
+ <pattern id="dots" width="17" height="17" patternUnits="userSpaceOnUse"><circle r=".85" cx="1" cy="1" fill="#9c562e" opacity=".32"/></pattern>
+ <g id="balloon">
+  <path fill="#db451c" d="M-34 0a34 33 0 1 1 68 0c0 17-22 32-27 43H-7C-12 32-34 17-34 0"/>
+  <path fill="#ff922e" d="M-25 0q0-32 25-33Q25-32 25 0c0 16-16 34-20 43H-5C-9 34-25 16-25 0"/>
+  <path fill="#ffdd8f" d="M-15 0q0-32 15-33Q15-32 15 0L3 43H-3Z"/>
+  <path fill="#f35d19" d="M-6 0Q-6-32 0-33Q6-32 6 0L1 43H-1Z"/>
+  <path stroke="#763323" d="M-6 42l2 7h8l2-7"/><path fill="#502b26" d="M-5 48H5L4 54H-4Z"/>
+ </g>
+ <path id="pine" d="M0 0l-5 17 3-1-6 13 4-1-7 15 9-2v6h4v-6l9 2-7-15 4 1-6-13 3 1Z"/>
+</defs>
+<path fill="url(#sky)" d="M0 0H620V300H0Z"/>
+<path fill="url(#dots)" d="M0 0H620V220H0Z"/>
+<circle cx="315" cy="154" r="70" fill="#fff8df"/>
+<g fill="#fff8e6" opacity=".78"><path d="M90 88h199l-48-4-9-5-29-1-17-5-35 11zM470 80h148l-32-7-19-1-13-10-17 7-15 1-9 5zM330 119h90l-28-4-8-5-16 4z"/></g>
+<path fill="#f8bd83" d="M0 154l112-33 81 24 34-7 45 22 21-9 17 2 38-18 54 18 63-30 32 9 60-25 63-21v177H0Z"/>
+<path fill="#e88b58" d="M0 127l84 17 56 19 52-15 49 20 40-7 61 20 60-17 51 4 90-38 13 4 64-23v158H0Z"/>
+<path fill="#ba5942" d="M0 158l139-4 87 32 42-10 81 18 80-13 44-10 46 4 61-31 40-13v110H0Z"/>
+<path fill="#814039" d="M0 176l102-13 149 42 73 8 129-17 87-26 30 2 50-16v88H0Z"/>
+<path fill="url(#water)" d="M0 210H620V300H0Z"/>
+<path stroke="#fff4ce" stroke-width="2" d="M301 215h42m-57 4h44m-30 5h50m-67 6h35m-21 7h51m-33 6h28m-52 8h35m-28 8h61m-37 6h30m-70 9h39m-20 13h41"/>
+<g fill="#572d30"><path d="M0 174l153 6 63 30 64 12H0ZM620 178l-101 12-55 26-60 5 216 3Z"/>
+<use href="#pine" transform="translate(492 211) scale(0.13043478260869565)"/><use href="#pine" transform="translate(497 210) scale(0.15217391304347827)"/><use href="#pine" transform="translate(502 209) scale(0.17391304347826086)"/><use href="#pine" transform="translate(507 208) scale(0.1956521739130435)"/><use href="#pine" transform="translate(512 208) scale(0.1956521739130435)"/><use href="#pine" transform="translate(517 207) scale(0.21739130434782608)"/><use href="#pine" transform="translate(522 207) scale(0.21739130434782608)"/><use href="#pine" transform="translate(527 207) scale(0.21739130434782608)"/><use href="#pine" transform="translate(532 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(537 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(542 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(547 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(552 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(557 198) scale(0.41304347826086957)"/><use href="#pine" transform="translate(562 199) scale(0.391304347826087)"/><use href="#pine" transform="translate(567 199) scale(0.391304347826087)"/><use href="#pine" transform="translate(572 185) scale(0.6956521739130435)"/><use href="#pine" transform="translate(577 185) scale(0.6956521739130435)"/><use href="#pine" transform="translate(582 185) scale(0.6956521739130435)"/><use href="#pine" transform="translate(587 186) scale(0.6739130434782609)"/><use href="#pine" transform="translate(592 187) scale(0.6521739130434783)"/><use href="#pine" transform="translate(597 188) scale(0.6304347826086957)"/><use href="#pine" transform="translate(602 189) scale(0.6086956521739131)"/><use href="#pine" transform="translate(607 190) scale(0.5869565217391305)"/><use href="#pine" transform="translate(612 192) scale(0.5434782608695652)"/><use href="#pine" transform="translate(617 172) scale(0.9782608695652174)"/><use href="#pine" transform="translate(622 173) scale(0.9565217391304348)"/>
+</g><g fill="#2f2028"><path d="M620 194l-96 21-37 21-65 6-28 8 105 5-35 6-72 15-53 24h281Z"/>
+<use href="#pine" transform="translate(443 250.49) scale(0.13043478260869565)"/><use href="#pine" transform="translate(451 240.13) scale(0.32608695652173914)"/><use href="#pine" transform="translate(459 247.77) scale(0.13043478260869565)"/><use href="#pine" transform="translate(467 235.41) scale(0.3695652173913043)"/><use href="#pine" transform="translate(475 220.05) scale(0.6739130434782609)"/><use href="#pine" transform="translate(483 232.69) scale(0.3695652173913043)"/><use href="#pine" transform="translate(491 214.33) scale(0.7391304347826086)"/><use href="#pine" transform="translate(499 232.97) scale(0.30434782608695654)"/><use href="#pine" transform="translate(507 212.61) scale(0.717391304347826)"/><use href="#pine" transform="translate(515 189.25) scale(1.1956521739130435)"/><use href="#pine" transform="translate(523 212.89) scale(0.6521739130434783)"/><use href="#pine" transform="translate(531 186.53) scale(1.1956521739130435)"/><use href="#pine" transform="translate(539 215.17) scale(0.5434782608695652)"/><use href="#pine" transform="translate(547 187.81) scale(1.108695652173913)"/><use href="#pine" transform="translate(555 156.45) scale(1.7608695652173914)"/><use href="#pine" transform="translate(563 190.09) scale(1.0)"/><use href="#pine" transform="translate(571 156.73) scale(1.6956521739130435)"/><use href="#pine" transform="translate(579 196.37) scale(0.8043478260869565)"/><use href="#pine" transform="translate(587 160.01) scale(1.565217391304348)"/><use href="#pine" transform="translate(595 203.65) scale(0.5869565217391305)"/><use href="#pine" transform="translate(603 166.29) scale(1.3695652173913044)"/><use href="#pine" transform="translate(611 124.93) scale(2.239130434782609)"/><use href="#pine" transform="translate(619 174.57) scale(1.1304347826086956)"/><use href="#pine" transform="translate(627 131.21) scale(2.0434782608695654)"/><use href="#pine" transform="translate(635 185.85) scale(0.8260869565217391)"/>
+<path d="M0 209l142 7 82 27 43 8 22 9-58 4 74 36H0Z"/></g>
+<use href="#balloon" transform="translate(439 87) scale(1.22)"/>
+<use href="#balloon" transform="translate(253 112) scale(.45)"/>
+<g stroke="#813212" stroke-width="1.25"><path d="M387 38h104v124H387zM230 90h46v53h-46z"/></g>
+<g fill="#813212"><path d="M386 19h83v19h-83zM228 88h5v5h-5zM273 140h5v5h-5zM384 159h6v6h-6zM488 159h6v6h-6zM488 35h6v6h-6z"/>
+<text fill="#fff" x="393" y="32" font-size="11" font-family="Consolas,monospace">balloon 0.98</text></g>
+</svg>

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useI18n } from '../i18n';
+import { useWorkspace } from './useWorkspace';
 
 export interface OperationLogEntry {
   id: string;
@@ -27,8 +28,10 @@ export interface LiveAnnouncement {
 }
 
 export interface UndoTrashItem {
+  workspacePath: string | undefined;
   batchId: string;
   count: number;
+  created: number;
 }
 
 interface StartOperationOptions {
@@ -49,6 +52,8 @@ interface OperationStatusContextValue {
   clearLogs: () => void;
   announcement: LiveAnnouncement | null;
   announce: (text: string, politeness?: 'polite' | 'assertive') => void;
+  trashHistory: UndoTrashItem[];
+  markRestored: (batchId: string) => void;
   undoTrash: UndoTrashItem | null;
   showUndoTrash: (batchId: string, count: number) => void;
   clearUndoTrash: () => void;
@@ -78,6 +83,16 @@ export function OperationStatusProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<OperationLogEntry[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [announcement, setAnnouncement] = useState<LiveAnnouncement | null>(null);
+  const [trashHistory, setTrashHistory] = useState<UndoTrashItem[]>(() => {
+    try {
+      const items = JSON.parse(localStorage.getItem('dataset-manager-trash-history') || '[]');
+      return Array.isArray(items) ? items.filter(item => item && typeof item.batchId === 'string' &&
+        typeof item.workspacePath === 'string' && Number.isFinite(item.created) && Number.isFinite(item.count)) : [];
+    } catch { return []; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dataset-manager-trash-history', JSON.stringify(trashHistory)); } catch {}
+  }, [trashHistory]);
   const [undoTrash, setUndoTrash] = useState<UndoTrashItem | null>(null);
   const onCancelRef = useRef<(() => void) | null>(null);
   const activeOpRef = useRef<ActiveOperation | null>(null);
@@ -85,6 +100,7 @@ export function OperationStatusProvider({ children }: { children: ReactNode }) {
   const cancelTimerRef = useRef<number | null>(null);
   const seqRef = useRef(0);
   const { t } = useI18n();
+  const workspacePath = useWorkspace().currentWorkspace?.path;
 
   const clearCancelTimer = useCallback(() => {
     if (cancelTimerRef.current !== null) {
@@ -211,16 +227,23 @@ export function OperationStatusProvider({ children }: { children: ReactNode }) {
     setUndoTrash(null);
   }, []);
 
+  const markRestored = useCallback((batchId: string) => {
+    setTrashHistory(rows => rows.filter(row => row.batchId !== batchId));
+    setUndoTrash(item => item?.batchId === batchId ? null : item);
+  }, []);
+
   const showUndoTrash = useCallback((batchId: string, count: number) => {
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
     }
-    setUndoTrash({ batchId, count });
+    const item = { batchId, count, workspacePath, created: Date.now() };
+    setTrashHistory(rows => [item, ...rows]);
+    setUndoTrash(item);
     undoTimerRef.current = window.setTimeout(() => {
       undoTimerRef.current = null;
       setUndoTrash(null);
     }, 10000);
-  }, []);
+  }, [workspacePath]);
 
   const startOperation = useCallback((label: string, opts?: StartOperationOptions) => {
     clearCancelTimer();
@@ -292,7 +315,9 @@ export function OperationStatusProvider({ children }: { children: ReactNode }) {
     clearLogs,
     announcement,
     announce,
-    undoTrash,
+    trashHistory: trashHistory.filter(item => item.workspacePath === workspacePath),
+    markRestored,
+    undoTrash: undoTrash?.workspacePath === workspacePath ? undoTrash : null,
     showUndoTrash,
     clearUndoTrash,
   }), [
@@ -307,7 +332,8 @@ export function OperationStatusProvider({ children }: { children: ReactNode }) {
     clearLogs,
     announcement,
     announce,
-    undoTrash,
+    undoTrash, trashHistory, markRestored,
+    workspacePath,
     showUndoTrash,
     clearUndoTrash,
   ]);

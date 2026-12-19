@@ -1,18 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import {
-  AlertCircle,
-  AlertTriangle,
-  ArrowRight,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowRight, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDataset } from '../hooks/useDataset';
 import { useOperationStatus } from '../hooks/useOperationStatus';
 import { computeNames, fileStem, renderTemplate, splitExtension } from '../utils/namingTemplate';
 import { useI18n } from '../i18n';
-import { OperationResult, UnifiedImage } from '../types/dataset';
+import type { OrganizeConfig, OperationResult, UnifiedImage } from '../types/dataset';
 import { readAppSettings } from '../utils/appSettings';
 import ErrorBanner from '../components/ErrorBanner';
 import { OutputResultActions } from '../components/OutputResultActions';
@@ -24,16 +17,10 @@ const PRESETS = [
   { nameKey: 'org.preset.origIndex', template: '{original}_{index:06d}{ext}' },
 ];
 
+
 const STEP_KEYS = ['org.step.template', 'org.step.structure', 'org.step.options'];
 
-const VARIABLE_TOKENS = [
-  '{class}',
-  '{index:06d}',
-  '{hash}',
-  '{date}',
-  '{original}',
-  '{ext}',
-];
+const VARIABLE_TOKENS = ['{class}', '{index:06d}', '{hash}', '{date}', '{original}', '{ext}'];
 
 function findPrimaryClass(img: UnifiedImage): number {
   const counts: Record<number, number> = {};
@@ -79,10 +66,8 @@ export default function Organizer() {
   const [organizing, setOrganizing] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
 
-  const hasSyntaxError = useMemo(
-    () => hasUnmatchedBraces(namingTemplate),
-    [namingTemplate]
-  );
+
+  const hasSyntaxError = useMemo(() => hasUnmatchedBraces(namingTemplate), [namingTemplate]);
 
   const hasCollisionWarning = useMemo(() => {
     if (!dataset || dataset.images.length <= 1) return false;
@@ -141,12 +126,14 @@ export default function Organizer() {
     setResult(null);
     startOperation(dryRun ? t('org.previewChanges') : t('org.applyChanges'), {
       totalFiles: dataset.info.total_images,
-      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+      onCancel: () => {
+        invoke('cancel_active_job').catch(() => {});
+      },
     });
     try {
       const res = await invoke<OperationResult>('organize_files', {
         dataset: null,
-        config: { namingTemplate, createClassFolders, conflictStrategy, dryRun },
+        config: { namingTemplate, createClassFolders, conflictStrategy, dryRun } satisfies OrganizeConfig,
       });
       setResult(res);
       const summary = res.outputPath ? `${res.message} (${res.outputPath})` : res.message;
@@ -163,9 +150,7 @@ export default function Organizer() {
   if (!dataset) {
     return (
       <div className="p-4 max-w-[1320px]">
-        <div className="panel p-8 text-center text-[13px] text-[var(--text-muted)]">
-          {t('org.noDataset')}
-        </div>
+        <div className="panel p-8 text-center text-[13px] text-[var(--text-muted)]">{t('org.noDataset')}</div>
       </div>
     );
   }
@@ -192,8 +177,8 @@ export default function Organizer() {
       ].join('\n');
 
   return (
-    <div className="p-4 max-w-[1320px] space-y-3">
-      <div className="panel h-[38px] px-3 flex items-center gap-1.5 overflow-x-auto">
+    <div className="desk">
+      <div className="step-bar h-[36px] px-3 flex items-center gap-1.5 overflow-x-auto">
         {STEP_KEYS.map((key, idx) => {
           const s = idx + 1;
           const isActive = step === s;
@@ -209,8 +194,8 @@ export default function Organizer() {
                   isActive
                     ? 'bg-[var(--surface-hover)] text-[var(--text)] font-semibold'
                     : isCompleted
-                    ? 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                      ? 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >
                 {isCompleted ? (
@@ -219,169 +204,163 @@ export default function Organizer() {
                   <span className="font-mono text-[11.5px]">{s}</span>
                 )}
                 <span>{t(key)}</span>
-                {isActive && (
-                  <span className="absolute left-2 right-2 bottom-0 h-[2px] bg-[var(--accent)]" />
-                )}
+                {isActive && <span className="absolute left-2 right-2 bottom-0 h-[2px] bg-[var(--accent)]" />}
               </button>
-              {s < 3 && (
-                <ChevronRight
-                  size={13}
-                  strokeWidth={1.75}
-                  className="text-[var(--text-muted)] shrink-0"
-                />
-              )}
+              {s < 3 && <ChevronRight size={13} strokeWidth={1.75} className="text-[var(--text-muted)] shrink-0" />}
             </React.Fragment>
           );
         })}
       </div>
 
-      <div className="grid lg:grid-cols-[1.2fr_1fr] gap-4 items-start">
-        <div className="panel flex flex-col overflow-hidden">
-          <div className="p-3.5 space-y-4">
-            {step === 1 && (
-              <>
-                <div className="space-y-2">
-                  <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    {t('org.presets')}
+      <div className="split rename">
+        <div className="pane">
+          <div className="scroll">
+            <div className="p-3.5 space-y-4">
+              {step === 1 && (
+                <>
+                  <div className="space-y-2">
+                    <div className="text-[12px] font-medium text-[var(--text-secondary)]">{t('org.presets')}</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {PRESETS.map((p) => {
+                        const active = namingTemplate === p.template;
+                        return (
+                          <button
+                            key={p.nameKey}
+                            type="button"
+                            onClick={() => setNamingTemplate(p.template)}
+                            className={`h-[28px] px-2.5 rounded-[4px] border text-[12px] transition-colors ${
+                              active
+                                ? 'bg-[var(--surface-active)] border-[var(--accent)] text-[var(--text)] font-medium'
+                                : 'bg-[var(--bg-subtle)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text)]'
+                            }`}
+                          >
+                            {t(p.nameKey)}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PRESETS.map((p) => {
-                      const active = namingTemplate === p.template;
-                      return (
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="org-custom"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    >
+                      {t('org.customTemplate')}
+                    </label>
+                    <input
+                      ref={inputRef}
+                      id="org-custom"
+                      type="text"
+                      value={namingTemplate}
+                      onChange={(e) => setNamingTemplate(e.target.value)}
+                      className="input w-full font-mono text-[12.5px]"
+                      placeholder="{class}_{index:06d}{ext}"
+                    />
+                    <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11.5px] text-[var(--text-muted)]">{t('org.variablesHint')}</span>
+                      {VARIABLE_TOKENS.map((token) => (
                         <button
-                          key={p.nameKey}
+                          key={token}
                           type="button"
-                          onClick={() => setNamingTemplate(p.template)}
-                          className={`h-[28px] px-2.5 rounded-[4px] border text-[12px] transition-colors ${
-                            active
-                              ? 'bg-[var(--surface-active)] border-[var(--accent)] text-[var(--text)] font-medium'
-                              : 'bg-[var(--bg-subtle)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text)]'
-                          }`}
+                          onClick={() => insertVariable(token)}
+                          className="px-1.5 py-0.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--text)] font-mono text-[11.5px] text-[var(--text-secondary)] transition-colors"
                         >
-                          {t(p.nameKey)}
+                          {token}
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="org-custom"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
-                  >
-                    {t('org.customTemplate')}
-                  </label>
-                  <input
-                    ref={inputRef}
-                    id="org-custom"
-                    type="text"
-                    value={namingTemplate}
-                    onChange={(e) => setNamingTemplate(e.target.value)}
-                    className="input w-full font-mono text-[12.5px]"
-                    placeholder="{class}_{index:06d}{ext}"
-                  />
-                  <div className="pt-1 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11.5px] text-[var(--text-muted)]">
-                      {t('org.variablesHint')}
-                    </span>
-                    {VARIABLE_TOKENS.map((token) => (
-                      <button
-                        key={token}
-                        type="button"
-                        onClick={() => insertVariable(token)}
-                        className="px-1.5 py-0.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--text)] font-mono text-[11.5px] text-[var(--text-secondary)] transition-colors"
-                      >
-                        {token}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {step === 2 && (
-              <>
-                <label className="flex items-start gap-2.5 cursor-pointer p-2.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)]">
-                  <input
-                    type="checkbox"
-                    checked={createClassFolders}
-                    onChange={(e) => setCreateClassFolders(e.target.checked)}
-                    className="mt-0.5 accent-[var(--accent)] shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-[var(--text)]">
-                      {t('org.classFolders')}
-                    </div>
-                    <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 break-words">
-                      {t('org.classFoldersDesc')}
+                      ))}
                     </div>
                   </div>
-                </label>
+                </>
+              )}
 
-                <div className="space-y-1.5">
-                  <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    {t('org.treePreview')}
-                  </div>
-                  <pre className="p-3 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] font-mono text-[12px] text-[var(--text-secondary)] overflow-x-auto leading-relaxed">
-                    {folderTreePreview}
-                  </pre>
-                </div>
-              </>
-            )}
-
-            {step === 3 && (
-              <>
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="org-conflict"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
-                  >
-                    {t('org.conflict')}
+              {step === 2 && (
+                <>
+                  <label className="flex items-start gap-2.5 cursor-pointer p-2.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)]">
+                    <input
+                      type="checkbox"
+                      checked={createClassFolders}
+                      onChange={(e) => setCreateClassFolders(e.target.checked)}
+                      className="mt-0.5 accent-[var(--accent)] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[var(--text)]">{t('org.classFolders')}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 break-words">
+                        {t('org.classFoldersDesc')}
+                      </div>
+                    </div>
                   </label>
-                  <select
-                    id="org-conflict"
-                    value={conflictStrategy}
-                    onChange={(e) =>
-                      setConflictStrategy(e.target.value as 'Skip' | 'Overwrite' | 'AutoRename')
-                    }
-                    className="input w-full max-w-xs"
-                  >
-                    <option value="Skip">{t('org.conflict.skip')}</option>
-                    <option value="Overwrite">{t('org.conflict.overwrite')}</option>
-                    <option value="AutoRename">{t('org.conflict.autoRename')}</option>
-                  </select>
-                </div>
 
-                <label className="flex items-center gap-2.5 cursor-pointer p-2.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)]">
-                  <input
-                    type="checkbox"
-                    checked={dryRun}
-                    onChange={(e) => setDryRun(e.target.checked)}
-                    className="accent-[var(--accent)] shrink-0"
-                  />
-                  <span className="text-[12.5px] text-[var(--text)] break-words">
-                    {t('org.dryRun')}
-                  </span>
-                </label>
+                  <div className="space-y-1.5">
+                    <div className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      {t('org.treePreview')}
+                    </div>
+                    <pre className="p-3 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)] font-mono text-[12px] text-[var(--text-secondary)] overflow-x-auto leading-relaxed">
+                      {folderTreePreview}
+                    </pre>
+                  </div>
+                </>
+              )}
+
+              {step === 3 && (
+                <>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="org-conflict"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    >
+                      {t('org.conflict')}
+                    </label>
+                    <select
+                      id="org-conflict"
+                      value={conflictStrategy}
+                      onChange={(e) => setConflictStrategy(e.target.value as 'Skip' | 'Overwrite' | 'AutoRename')}
+                      className="input w-full max-w-xs"
+                    >
+                      <option value="Skip">{t('org.conflict.skip')}</option>
+                      <option value="Overwrite">{t('org.conflict.overwrite')}</option>
+                      <option value="AutoRename">{t('org.conflict.autoRename')}</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 cursor-pointer p-2.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border)]">
+                    <input
+                      type="checkbox"
+                      checked={dryRun}
+                      onChange={(e) => setDryRun(e.target.checked)}
+                      className="accent-[var(--accent)] shrink-0"
+                    />
+                    <span className="text-[12.5px] text-[var(--text)] break-words">{t('org.dryRun')}</span>
+                  </label>
+                </>
+              )}
+            </div>
+
+            {result && (
+              <>
+                {result.success ? (
+                  <div role="status" className="font-mono text-[12px] break-words space-y-2 result-ok">
+                    <div>{result.message}</div>
+                    {result.outputPath && (
+                      <div className="text-[11.5px] break-all selectable">{result.outputPath}</div>
+                    )}
+                    <OutputResultActions outputPath={result.outputPath} />
+                  </div>
+                ) : (
+                  <ErrorBanner error={result.message} />
+                )}
               </>
             )}
           </div>
-
-          <div className="px-3.5 py-2.5 border-t border-[var(--border)] bg-[var(--bg-subtle)] flex items-center justify-between gap-2">
+          <div className="run-row">
             {step > 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep(step - 1)}
-                className="btn-secondary"
-              >
+              <button type="button" onClick={() => setStep(step - 1)} className="btn-secondary">
                 <ChevronLeft size={13.5} strokeWidth={1.75} />
                 <span>{t('org.back')}</span>
               </button>
             ) : (
               <div />
             )}
-
             {step < 3 ? (
               <button
                 type="button"
@@ -399,21 +378,15 @@ export default function Organizer() {
                 disabled={organizing || hasSyntaxError}
                 className="btn-primary"
               >
-                {organizing
-                  ? t('org.organizing')
-                  : dryRun
-                  ? t('org.previewChanges')
-                  : t('org.applyChanges')}
+                {organizing ? t('org.organizing') : dryRun ? t('org.previewChanges') : t('org.applyChanges')}
               </button>
             )}
           </div>
         </div>
 
-        <div className="panel overflow-hidden">
+        <div className="pane">
           <div className="panel-head">
-            <span className="text-[13px] font-semibold text-[var(--text)]">
-              {t('org.livePreview')}
-            </span>
+            <span className="text-[13px] font-semibold text-[var(--text)]">{t('org.livePreview')}</span>
             <span className="chip">{preview.length}</span>
           </div>
 
@@ -431,7 +404,7 @@ export default function Organizer() {
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          <div className="scroll">
             <table className="w-full text-[12px] table-auto">
               <thead>
                 <tr className="text-left text-[11.5px] text-[var(--text-muted)] bg-[var(--bg-subtle)] border-b border-[var(--border)]">
@@ -443,23 +416,16 @@ export default function Organizer() {
               <tbody className="divide-y divide-[var(--border)]">
                 {preview.map((p, i) => (
                   <tr key={i} className="hover:bg-[var(--surface-hover)]">
-                    <td className="px-3 py-2 font-mono text-[var(--text-secondary)] break-all">
-                      {p.old}
-                    </td>
+                    <td className="px-3 py-2 font-mono text-[var(--text-secondary)] break-all">{p.old}</td>
                     <td className="px-1 py-2 text-[var(--text-muted)]">
                       <ArrowRight size={12} strokeWidth={1.75} />
                     </td>
-                    <td className="px-3 py-2 font-mono text-[var(--accent-text-soft)] break-all">
-                      {p.new}
-                    </td>
+                    <td className="px-3 py-2 font-mono text-[var(--accent-text-soft)] break-all">{p.new}</td>
                   </tr>
                 ))}
                 {preview.length === 0 && (
                   <tr>
-                    <td
-                      colSpan={3}
-                      className="px-3 py-6 text-center text-[var(--text-muted)] font-mono"
-                    >
+                    <td colSpan={3} className="px-3 py-6 text-center text-[var(--text-muted)] font-mono">
                       —
                     </td>
                   </tr>
@@ -469,25 +435,6 @@ export default function Organizer() {
           </div>
         </div>
       </div>
-
-      {result && (
-        <>
-          {result.success ? (
-            <div
-              role="status"
-              className="font-mono text-[12px] break-words space-y-2 result-ok"
-            >
-              <div>{result.message}</div>
-              {result.outputPath && (
-                <div className="text-[11.5px] break-all selectable">{result.outputPath}</div>
-              )}
-              <OutputResultActions outputPath={result.outputPath} />
-            </div>
-          ) : (
-            <ErrorBanner error={result.message} />
-          )}
-        </>
-      )}
     </div>
   );
 }

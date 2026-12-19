@@ -534,6 +534,27 @@ const tr: Record<string, string> = {
 
   'home.trySample': 'Örnek Veri Seti ile Dene',
   'home.creatingSample': 'Örnek hazırlanıyor...',
+  'nav.home': 'Ana Sayfa',
+  'nav.keys': 'Klavye kısayolları',
+  'start.empty': 'Açtığınız veri setleri burada görünecek.',
+  'start.hint': 'Görsel ve etiketleri incelemek için bir klasör seçin veya buraya sürükleyin.',
+  'start.sample': 'Hazır bir YOLO veri setini keşfedin.',
+  'start.title': 'Veri setini aç',
+  'wb.boxes': 'Kutu analizi',
+  'wb.cache': 'Önbellek ve depolama',
+  'wb.defaults': 'Araç varsayılanları',
+  'wb.dirty': 'Kaydedilmemiş değişiklikler',
+  'wb.emptyTrash': 'Bu çalışma alanında kayıtlı işlem yok.',
+  'wb.health': 'Sağlık',
+  'wb.history': 'Bu cihazdan çöp kutusuna taşınan görseller',
+  'wb.none': 'Sonuç bulunamadı',
+  'wb.quality': 'Kalite',
+  'wb.report': 'Çalışma raporu',
+  'wb.restore': 'Geri yükle',
+  'wb.run': 'İşlemi çalıştır',
+  'wb.search': 'Komut veya çalışma alanı ara',
+  'wb.trash': 'Çöp kutusu',
+  'wb.updates': 'Güncellemeler',
 };
 
 export default tr;

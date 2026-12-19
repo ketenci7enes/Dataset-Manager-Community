@@ -25,6 +25,11 @@ const DEFAULTS: AppSettings = {
 };
 
 export function applyUiScale(scale: UiScale): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...saved, uiScale: scale }));
+  } catch {}
+  window.dispatchEvent(new CustomEvent('dm:scale', { detail: scale }));
   (document.documentElement.style as CSSStyleDeclaration & { zoom?: string }).zoom = `${scale}%`;
 }
 
@@ -56,4 +61,8 @@ export function readAppSettings(): AppSettings {
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+export function uiZoom() {
+  return Number(getComputedStyle(document.documentElement).getPropertyValue('zoom')) || 1;
 }

@@ -1,8 +1,12 @@
-import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Activity,
+  Images,
+  Tags,
+  Layers,
+  ScanLine,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
@@ -33,11 +37,13 @@ import ErrorBanner from '../components/ErrorBanner';
 import WorkflowGuideBanner from '../components/WorkflowGuideBanner';
 import { useI18n } from '../i18n';
 import { readAppSettings } from '../utils/appSettings';
-import {
+import type {
+  LSExportConfig,
   DatasetHealthReport,
   DeleteImagesResponse,
   HealthIssueImage,
   QualityAnalysisReport,
+  UnifiedDataset,
 } from '../types/dataset';
 
 type HealthCategory = 'missing' | 'empty' | 'oob' | 'degenerate' | 'duplicates';
@@ -57,9 +63,7 @@ interface ClassRow {
   pct: number;
 }
 
-type ParsedClassNames =
-  | { kind: 'array'; names: string[] }
-  | { kind: 'map'; names: Record<number, string> };
+type ParsedClassNames = { kind: 'array'; names: string[] } | { kind: 'map'; names: Record<number, string> };
 
 function stripYamlScalar(raw: string): string {
   const trimmed = raw.trim();
@@ -204,6 +208,9 @@ function parseClassNamesFile(content: string, fileName: string): ParsedClassName
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const [boxes, setBoxes] = useState(false);
+  const [quality, setQuality] = useState(false);
   const { currentWorkspace } = useWorkspace();
   const {
     dataset,
@@ -249,23 +256,6 @@ export default function Dashboard() {
 
   const yamlInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (currentWorkspace && (!dataset || dataset.info.path !== currentWorkspace.path)) {
-      setExportResult(null);
-      setSelectedHealthCategory(null);
-      setConfirmCleanTarget(null);
-      setQualityNotice(null);
-      setCompareTarget(null);
-      setBlurryReviewIdx(null);
-      setDupPage(0);
-      setBlurryPage(0);
-      setContextMenu(null);
-      setShowEmptyExpanded(false);
-      setShowAllClasses(false);
-      scanWorkspace(currentWorkspace.path, { emitProgress: true });
-    }
-  }, [currentWorkspace, dataset, scanWorkspace]);
-
   const handleExportLabelStudio = useCallback(async () => {
     if (!dataset) return;
     setExporting(true);
@@ -278,7 +268,7 @@ export default function Dashboard() {
       imageSource: 'local-files',
       outputFormat: 'Tasks',
       outputDir: appSettings.defaultExportDir || undefined,
-    };
+    } satisfies LSExportConfig;
     try {
       let outputPath: string;
       try {
@@ -309,6 +299,8 @@ export default function Dashboard() {
   }, [dataset, finishOperation, startOperation, t]);
 
   const handleCheckHealth = useCallback(async () => {
+    if (checkingHealth) return;
+    setQuality(false);
     setCheckingHealth(true);
     setSelectedHealthCategory(null);
     startOperation(t('dash.health.running'));
@@ -323,9 +315,11 @@ export default function Dashboard() {
     } finally {
       setCheckingHealth(false);
     }
-  }, [finishOperation, setHealth, startOperation, t]);
+  }, [checkingHealth, finishOperation, setHealth, startOperation, t]);
 
   const handleAnalyzeQuality = useCallback(async () => {
+    if (analyzingQuality || cleaningQuality) return;
+    setQuality(true);
     const clampedHamming = Math.min(
       12,
       Math.max(2, Math.round(Number.isFinite(qualityConfig.hammingThreshold) ? qualityConfig.hammingThreshold : 6))
@@ -368,7 +362,18 @@ export default function Dashboard() {
     } finally {
       setAnalyzingQuality(false);
     }
-  }, [finishOperation, qualityConfig.blurThreshold, qualityConfig.hammingThreshold, setQualityConfig, setQualityReport, setQualityTab, startOperation, t]);
+  }, [
+    analyzingQuality,
+    cleaningQuality,
+    finishOperation,
+    qualityConfig.blurThreshold,
+    qualityConfig.hammingThreshold,
+    setQualityConfig,
+    setQualityReport,
+    setQualityTab,
+    startOperation,
+    t,
+  ]);
 
   const duplicateIds = useMemo(() => {
     if (!qualityReport) return [];
@@ -412,7 +417,7 @@ export default function Dashboard() {
       });
       removeImages(res.removedIds);
       if (res.trashBatchId) {
-        showUndoTrash(res.trashBatchId, res.trashedCount || res.removedIds.length || imageIds.length);
+        showUndoTrash(res.trashBatchId, res.removedIds.length);
       }
       const msg = t('dash.quality.cleaned', { count: res.removedIds.length || imageIds.length });
       setConfirmCleanTarget(null);
@@ -425,7 +430,16 @@ export default function Dashboard() {
     } finally {
       setCleaningQuality(false);
     }
-  }, [blurryIds, confirmCleanTarget, duplicateIds, finishOperation, removeImages, showUndoTrash, startOperation, t]);
+  }, [
+    blurryIds,
+    confirmCleanTarget,
+    duplicateIds,
+    finishOperation,
+    removeImages,
+    showUndoTrash,
+    startOperation,
+    t,
+  ]);
 
   const handleDeleteDuplicateCopy = useCallback(
     async (imageId: number) => {
@@ -439,7 +453,7 @@ export default function Dashboard() {
         });
         removeImages(res.removedIds);
         if (res.trashBatchId) {
-          showUndoTrash(res.trashBatchId, res.trashedCount || res.removedIds.length || imageIds.length);
+          showUndoTrash(res.trashBatchId, res.removedIds.length);
         }
         const msg = t('dash.quality.cleaned', { count: res.removedIds.length || 1 });
         setQualityNotice({ success: true, message: msg });
@@ -463,36 +477,58 @@ export default function Dashboard() {
     [navigate]
   );
 
+  useEffect(() => {
+    if (!dataset || loading || error) return;
+    const run = new URLSearchParams(search).get('run');
+    if (run === 'health' || run === 'quality') {
+      navigate('/dashboard', { replace: true });
+      if (run === 'health') handleCheckHealth();
+      else handleAnalyzeQuality();
+    }
+  }, [search, dataset, loading, error, navigate, handleCheckHealth, handleAnalyzeQuality]);
+
   const headerActionsNode = useMemo(() => {
     if (!currentWorkspace || !dataset || loading || error) return null;
     return (
       <>
         <button
+          title={t('dash.health.run')}
+          aria-label={t('dash.health.run')}
           type="button"
           onClick={handleCheckHealth}
           disabled={checkingHealth}
           className="btn-secondary h-[28px] px-2.5 text-[12px]"
         >
           <Activity size={13.5} strokeWidth={1.75} className={checkingHealth ? 'animate-pulse' : ''} />
-          <span>{checkingHealth ? t('dash.health.running') : t('dash.health.run')}</span>
-          {health && (
-            <span className="ml-1 font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
-              {health.healthScore}/100
-            </span>
-          )}
+          <span>{checkingHealth ? t('dash.health.running') : t('wb.health')}</span>
         </button>
         <button
+          title={t('dash.quality.run')}
+          aria-label={t('dash.quality.run')}
+          onClick={handleAnalyzeQuality}
+          disabled={analyzingQuality || cleaningQuality}
+          className="btn-secondary"
+        >
+          <ScanSearch size={14} />
+          <span>{t('wb.quality')}</span>
+        </button>
+        <button
+          title={t('dash.exportLS')}
+          aria-label={t('dash.exportLS')}
           type="button"
           onClick={handleExportLabelStudio}
           disabled={exporting}
           className="btn-secondary h-[28px] px-2.5 text-[12px]"
         >
           <Download size={13.5} strokeWidth={1.75} />
-          <span>{t('dash.exportLS')}</span>
+          <span>Label Studio</span>
         </button>
       </>
     );
   }, [
+    analyzingQuality,
+    cleaningQuality,
+    handleAnalyzeQuality,
     checkingHealth,
     currentWorkspace,
     dataset,
@@ -500,7 +536,6 @@ export default function Dashboard() {
     exporting,
     handleCheckHealth,
     handleExportLabelStudio,
-    health,
     loading,
     t,
   ]);
@@ -535,15 +570,9 @@ export default function Dashboard() {
     });
   }, [dataset, stats?.totalAnnotations]);
 
-  const activeClassCount = useMemo(
-    () => classRows.filter((row) => row.annotations > 0).length,
-    [classRows]
-  );
+  const activeClassCount = useMemo(() => classRows.filter((row) => row.annotations > 0).length, [classRows]);
 
-  const zeroClassCount = useMemo(
-    () => classRows.filter((row) => row.annotations === 0).length,
-    [classRows]
-  );
+  const zeroClassCount = useMemo(() => classRows.filter((row) => row.annotations === 0).length, [classRows]);
 
   const topClass = useMemo(() => {
     let best: ClassRow | null = null;
@@ -567,9 +596,7 @@ export default function Dashboard() {
 
   const sortedFilteredRows = useMemo(() => {
     const query = classSearch.trim().toLowerCase();
-    const filtered = query
-      ? classRows.filter((row) => row.name.toLowerCase().includes(query))
-      : classRows;
+    const filtered = query ? classRows.filter((row) => row.name.toLowerCase().includes(query)) : classRows;
     const sorted = [...filtered].sort((a, b) => {
       let cmp = 0;
       if (sortKey === 'name') {
@@ -586,14 +613,8 @@ export default function Dashboard() {
   }, [classRows, classSearch, sortDir, sortKey]);
 
   const hasSearchQuery = classSearch.trim().length > 0;
-  const activeRows = useMemo(
-    () => sortedFilteredRows.filter((row) => row.annotations > 0),
-    [sortedFilteredRows]
-  );
-  const emptyRows = useMemo(
-    () => sortedFilteredRows.filter((row) => row.annotations === 0),
-    [sortedFilteredRows]
-  );
+  const activeRows = useMemo(() => sortedFilteredRows.filter((row) => row.annotations > 0), [sortedFilteredRows]);
+  const emptyRows = useMemo(() => sortedFilteredRows.filter((row) => row.annotations === 0), [sortedFilteredRows]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -615,8 +636,7 @@ export default function Dashboard() {
         pushLog(`No class names found in ${file.name}`, 'warn');
         return;
       }
-      const oldToNew = new Map<string, string>();
-      const updatedCategories = dataset.categories.map((cat, idx) => {
+      const names = dataset.categories.map((cat, idx) => {
         const match = cat.name.match(/^class_(\d+)$/);
         const numericIdx = match ? Number(match[1]) : idx;
         let resolved: string | undefined;
@@ -625,26 +645,13 @@ export default function Dashboard() {
         } else {
           resolved = parsed.names[numericIdx] ?? parsed.names[idx];
         }
-        const cleaned = resolved?.trim();
-        if (cleaned) {
-          oldToNew.set(cat.name, cleaned);
-          return { ...cat, name: cleaned };
-        }
-        return cat;
+        return resolved?.trim() || cat.name;
       });
-      const nextDistribution: Record<string, number> = {};
-      for (const [key, count] of Object.entries(dataset.info.class_distribution)) {
-        const mappedKey = oldToNew.get(key) ?? key;
-        nextDistribution[mappedKey] = (nextDistribution[mappedKey] ?? 0) + count;
-      }
-      setDataset({
-        ...dataset,
-        categories: updatedCategories,
-        info: {
-          ...dataset.info,
-          class_distribution: nextDistribution,
-        },
+      const updated = await invoke<UnifiedDataset>('update_class_names', {
+        path: dataset.info.path,
+        names,
       });
+      setDataset(updated);
       pushLog(`${t('dash.diag.loadDataYaml')}: ${file.name}`, 'success');
     } catch (err) {
       pushLog(String(err), 'error');
@@ -666,7 +673,7 @@ export default function Dashboard() {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 size={24} strokeWidth={1.75} className="animate-spin text-[var(--accent)]" />
+        <span className="text-muted">{t('status.scanning')}</span>
       </div>
     );
   }
@@ -739,7 +746,7 @@ export default function Dashboard() {
     : [];
 
   const activeHealthCategory = selectedHealthCategory
-    ? healthCategories.find((cat) => cat.key === selectedHealthCategory) ?? null
+    ? (healthCategories.find((cat) => cat.key === selectedHealthCategory) ?? null)
     : null;
 
   const showZeroClassesWarning = zeroClassCount > 0 && topClass !== null;
@@ -756,16 +763,13 @@ export default function Dashboard() {
     );
   };
 
-  const visibleRows =
-    hasSearchQuery || !hideEmpty ? sortedFilteredRows : activeRows;
-
-  const showCollapsibleEmpty = !hasSearchQuery && hideEmpty && emptyRows.length > 0;
+  const visibleRows = hasSearchQuery || !hideEmpty ? sortedFilteredRows : activeRows;
 
   const hasMoreClasses = visibleRows.length > CLASS_DISTRIBUTION_CAP;
   const displayedRows =
-    showAllClasses || !hasMoreClasses
-      ? visibleRows
-      : visibleRows.slice(0, CLASS_DISTRIBUTION_CAP);
+    showAllClasses || !hasMoreClasses ? visibleRows : visibleRows.slice(0, CLASS_DISTRIBUTION_CAP);
+
+  const showCollapsibleEmpty = !hasSearchQuery && hideEmpty && emptyRows.length > 0;
 
   const totalDupClusters = qualityReport?.nearDuplicateClusters.length ?? 0;
   const dupTotalPages = Math.max(1, Math.ceil(totalDupClusters / QUALITY_PAGE_SIZE));
@@ -780,11 +784,7 @@ export default function Dashboard() {
   const blurStart = safeBlurryPage * QUALITY_PAGE_SIZE;
   const pagedBlurryItems = sortedBlurryItems.slice(blurStart, blurStart + QUALITY_PAGE_SIZE);
 
-  const renderQualityPager = (
-    page: number,
-    totalPages: number,
-    onChange: (next: number) => void
-  ) => {
+  const renderQualityPager = (page: number, totalPages: number, onChange: (next: number) => void) => {
     if (totalPages <= 1) return null;
     return (
       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
@@ -848,13 +848,8 @@ export default function Dashboard() {
     >
       <td className="px-3.5 py-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: row.color }}
-          />
-          <span className="font-mono text-[12.5px] text-[var(--text)] truncate">
-            {row.name}
-          </span>
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: row.color }} />
+          <span className="font-mono text-[12.5px] text-[var(--text)] truncate">{row.name}</span>
         </div>
       </td>
       <td className="px-3.5 py-2 text-right font-mono tabular-nums text-[12.5px] text-[var(--text)]">
@@ -866,10 +861,7 @@ export default function Dashboard() {
       <td className="px-3.5 py-2 w-56">
         <div className="flex items-center gap-2.5">
           <div className="flex-1 h-[4px] bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
-            <div
-              className="h-full bg-[var(--accent)]"
-              style={{ width: `${Math.min(100, row.pct)}%` }}
-            />
+            <div className="h-full bg-[var(--accent)]" style={{ width: `${Math.min(100, row.pct)}%` }} />
           </div>
           <span className="w-12 text-right font-mono tabular-nums text-[12px] text-[var(--text-secondary)]">
             {row.pct.toFixed(1)}%
@@ -880,7 +872,7 @@ export default function Dashboard() {
   );
 
   return (
-    <div className="p-4 space-y-4 max-w-[1400px]">
+    <div className="desk dashboard">
       {exportResult && (
         <div
           className={`${
@@ -906,674 +898,668 @@ export default function Dashboard() {
         onRunQuality={handleAnalyzeQuality}
       />
 
-      <div className="panel grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
-        <div className="px-4 py-3">
-          <div className="text-[20px] font-semibold font-mono tabular-nums text-[var(--text)] leading-tight">
-            {(stats?.totalImages ?? 0).toLocaleString()}
+      <div className="metrics">
+        {[
+          { icon: Images, value: stats.totalImages.toLocaleString(), label: t('dash.metric.images') },
+          { icon: Tags, value: stats.totalAnnotations.toLocaleString(), label: t('dash.metric.annotations') },
+          {
+            icon: Layers,
+            value: stats.totalClasses.toLocaleString(),
+            label: t('dash.metric.classesActive', { active: activeClassCount.toLocaleString() }),
+          },
+          { icon: ScanLine, value: stats.avgAnnotationsPerImage.toFixed(2), label: t('dash.metric.perImage') },
+        ].map(({ icon: Icon, value, label }) => (
+          <div className="metric" key={label}>
+            <Icon size={14} />
+            <strong>{value}</strong>
+            <span>{label}</span>
           </div>
-          <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-            {t('dash.metric.images')}
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-[20px] font-semibold font-mono tabular-nums text-[var(--text)] leading-tight">
-            {(stats?.totalAnnotations ?? 0).toLocaleString()}
-          </div>
-          <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-            {t('dash.metric.annotations')}
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-[20px] font-semibold font-mono tabular-nums text-[var(--text)] leading-tight">
-            {(stats?.totalClasses ?? 0).toLocaleString()}
-          </div>
-          <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-            {t('dash.metric.classesActive', { active: activeClassCount.toLocaleString() })}
-          </div>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-[20px] font-semibold font-mono tabular-nums text-[var(--text)] leading-tight">
-            {(stats?.avgAnnotationsPerImage ?? 0).toFixed(2)}
-          </div>
-          <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-            {t('dash.metric.perImage')}
-          </div>
-        </div>
+        ))}
       </div>
 
-      <section className="panel">
-        <div className="panel-head">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-[13px] font-semibold text-[var(--text)]">{t('dash.diag.title')}</h2>
-            {health && (
-              <span className="chip font-mono tabular-nums">
-                {t('dash.health.score')}: {health.healthScore}/100
-              </span>
-            )}
+      <input
+        ref={yamlInputRef}
+        type="file"
+        accept=".yaml,.yml,.txt"
+        onChange={handleLoadClassNamesFile}
+        className="hidden"
+      />
+      <div className="split analytics">
+        <div className="pane">
+          <div className="tabs">
+            <button aria-pressed={!boxes} onClick={() => setBoxes(false)}>
+              {t('dash.classDistribution')}
+            </button>
+            <button aria-pressed={boxes} onClick={() => setBoxes(true)}>
+              {t('wb.boxes')}
+            </button>
           </div>
-          <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-            {dataset.images[0]?.source_format?.type || t('dash.unknown')}
-          </span>
-        </div>
-        <div className="p-3.5 space-y-2.5">
-          <input
-            ref={yamlInputRef}
-            type="file"
-            accept=".yaml,.yml,.txt"
-            onChange={handleLoadClassNamesFile}
-            className="hidden"
-          />
-
-          {hasAutoWarnings && (
-            <div className="space-y-2">
-              {showZeroClassesWarning && topClass && (
-                <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle size={14} strokeWidth={1.75} className="text-[var(--warning)] shrink-0" />
-                    <span className="truncate">
-                      {t('dash.diag.zeroClasses', {
-                        zero: zeroClassCount,
-                        topClass: topClass.name,
-                        topPct: topClass.pct.toFixed(1),
-                      })}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {hasDefaultClassNames && (
-                <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle size={14} strokeWidth={1.75} className="text-[var(--warning)] shrink-0" />
-                    <span className="truncate">
-                      {t('dash.diag.defaultClassNames', {
-                        range: `class_0..${dataset.categories.length - 1}`,
-                      })}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => yamlInputRef.current?.click()}
-                    className="shrink-0 text-[12px] font-medium text-[var(--accent-text-soft)] hover:underline"
-                  >
-                    {t('dash.diag.loadDataYaml')}
-                  </button>
-                </div>
-              )}
-
-              {unlabeledImagesCount > 0 && (
-                <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle size={14} strokeWidth={1.75} className="text-[var(--warning)] shrink-0" />
-                    <span className="truncate">
-                      {t('dash.diag.unlabeledImages', {
-                        count: unlabeledImagesCount.toLocaleString(),
-                      })}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/explorer?class=__unlabeled__')}
-                    className="shrink-0 text-[12px] font-medium text-[var(--accent-text-soft)] hover:underline"
-                  >
-                    {t('dash.ctx.showInExplorer')}
-                  </button>
-                </div>
-              )}
+          {boxes ? (
+            <div className="scroll">
+              <BBoxAnalyticsPanel dataset={dataset} />
             </div>
-          )}
-
-          {health ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center flex-wrap gap-2">
-                {healthCategories.map((cat) => {
-                  const active = selectedHealthCategory === cat.key;
-                  return (
-                    <button
-                      key={cat.key}
-                      type="button"
-                      onClick={() => setSelectedHealthCategory(active ? null : cat.key)}
-                      className={`px-2.5 py-1 rounded-[4px] border text-[12px] flex items-center gap-2 transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                          : cat.count > 0
-                            ? 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--text)] hover:border-[var(--accent)]'
-                            : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <span>{cat.label}</span>
-                      <span className="font-mono tabular-nums font-semibold">
-                        {cat.count.toLocaleString()}
-                      </span>
-                    </button>
-                  );
-                })}
-                <div className="px-2.5 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[12px] text-[var(--text-secondary)] flex items-center gap-2">
-                  <span>{t('dash.health.imbalance')}</span>
-                  <span className="font-mono tabular-nums font-semibold text-[var(--text)]">
-                    {`${health.imbalanceRatio.toFixed(1)}x`}
-                  </span>
+          ) : (
+            <>
+              <div className="class-tools">
+                <div className="relative">
+                  <Search
+                    size={13}
+                    strokeWidth={1.75}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
+                  />
+                  <input
+                    type="text"
+                    value={classSearch}
+                    onChange={(e) => setClassSearch(e.target.value)}
+                    aria-label={t('dash.table.search')}
+                    placeholder={t('dash.table.search')}
+                    className="input h-[28px] pl-7 w-full text-[12px] font-mono"
+                  />
                 </div>
+                <label className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={hideEmpty}
+                    onChange={(e) => setHideEmpty(e.target.checked)}
+                    className="accent-[var(--accent)] rounded-[2px] cursor-pointer"
+                  />
+                  <span>{t('dash.table.hideEmpty')}</span>
+                </label>
+                <button
+                  className="icon-btn"
+                  title={t('dash.diag.loadDataYaml')}
+                  aria-label={t('dash.diag.loadDataYaml')}
+                  onClick={() => yamlInputRef.current?.click()}
+                >
+                  <FolderOpen size={15} />
+                </button>
               </div>
+              <div className="scroll distribution">
+                {dataset.categories.length === 0 ? (
+                  <p className="text-center text-[var(--text-muted)] py-8 text-[12.5px]">{t('dash.noClasses')}</p>
+                ) : (
+                  <>
+                    <div className="class-table">
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr className="bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-muted)]">
+                            <th className="px-3.5 py-2 text-left">
+                              <button
+                                type="button"
+                                onClick={() => handleSort('name')}
+                                className="inline-flex items-center gap-1 hover:text-[var(--text)] transition-colors"
+                              >
+                                <span>{t('dash.table.colClass')}</span>
+                                {renderSortIcon('name')}
+                              </button>
+                            </th>
+                            <th className="px-3.5 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleSort('annotations')}
+                                className="inline-flex items-center justify-end gap-1 hover:text-[var(--text)] transition-colors"
+                              >
+                                <span>{t('dash.table.colAnnotations')}</span>
+                                {renderSortIcon('annotations')}
+                              </button>
+                            </th>
+                            <th className="px-3.5 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleSort('images')}
+                                className="inline-flex items-center justify-end gap-1 hover:text-[var(--text)] transition-colors"
+                              >
+                                <span>{t('dash.table.colImages')}</span>
+                                {renderSortIcon('images')}
+                              </button>
+                            </th>
+                            <th className="px-3.5 py-2 text-left w-56">
+                              <button
+                                type="button"
+                                onClick={() => handleSort('pct')}
+                                className="inline-flex items-center gap-1 hover:text-[var(--text)] transition-colors"
+                              >
+                                <span>{t('dash.table.colDist')}</span>
+                                {renderSortIcon('pct')}
+                              </button>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedRows.map((row) => renderClassRow(row, row.annotations === 0))}
+                          {showCollapsibleEmpty &&
+                            showEmptyExpanded &&
+                            emptyRows.map((row) => renderClassRow(row, true))}
+                        </tbody>
+                      </table>
+                    </div>
 
-              {activeHealthCategory ? (
-                <div className="panel p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-semibold text-[var(--text)]">
-                      {activeHealthCategory.label}
-                    </span>
-                    <span className="chip font-mono tabular-nums">
-                      {activeHealthCategory.count.toLocaleString()}
-                    </span>
-                  </div>
-                  {activeHealthCategory.items.length === 0 ? (
-                    <p className="text-[12px] text-[var(--text-muted)]">
-                      {t('dash.health.noCategoryIssues')}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-56 overflow-auto">
-                      {activeHealthCategory.items.map((item) => (
-                        <button
-                          key={`${activeHealthCategory.key}-${item.imageId}-${item.fileName}`}
-                          type="button"
-                          onClick={() => navigate(`/explorer?imageId=${item.imageId}`)}
-                          className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
-                          title={item.fileName}
-                        >
-                          <span className="text-[var(--text)] truncate">{item.fileName}</span>
-                          {item.count > 1 && (
-                            <span className="chip shrink-0 tabular-nums">{item.count}</span>
+                    {visibleRows.length === 0 && !showCollapsibleEmpty && (
+                      <p className="text-center text-[var(--text-muted)] py-6 text-[12px]">{t('dash.noClasses')}</p>
+                    )}
+
+                    {hasMoreClasses && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllClasses((prev) => !prev)}
+                        className="w-full px-3.5 py-2 text-left text-[12px] font-medium text-[var(--accent-text-soft)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
+                      >
+                        {showAllClasses ? (
+                          <ChevronDown size={13} strokeWidth={1.75} />
+                        ) : (
+                          <ChevronRight size={13} strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {showAllClasses
+                            ? t('dash.showLessClasses')
+                            : t('dash.showAllClasses', { count: visibleRows.length.toLocaleString() })}
+                        </span>
+                      </button>
+                    )}
+
+                    {showCollapsibleEmpty && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEmptyExpanded((prev) => !prev)}
+                        className="w-full px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
+                      >
+                        {showEmptyExpanded ? (
+                          <ChevronDown size={13} strokeWidth={1.75} />
+                        ) : (
+                          <ChevronRight size={13} strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {showEmptyExpanded
+                            ? t('dash.table.collapseEmpty', { count: emptyRows.length })
+                            : t('dash.table.showEmpty', { count: emptyRows.length })}
+                        </span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="pane">
+          <div className="tabs">
+            <button aria-pressed={!quality} onClick={() => setQuality(false)}>
+              {t('dash.diag.title')}
+            </button>
+            <button aria-pressed={quality} onClick={() => setQuality(true)}>
+              {t('wb.quality')}
+            </button>
+          </div>
+          <div className="scroll" key={String(quality)}>
+            {!quality ? (
+              <section className="diagnostics">
+                <div className="panel-head">
+                  <span className="font-medium">{t('dash.health.score')}</span>
+                  <span className="font-mono">{health ? health.healthScore : '—'} / 100</span>
+                </div>
+                <div className="p-3.5 space-y-2.5">
+                  {hasAutoWarnings && (
+                    <div className="space-y-2">
+                      {showZeroClassesWarning && topClass && (
+                        <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AlertTriangle
+                              size={14}
+                              strokeWidth={1.75}
+                              className="text-[var(--warning)] shrink-0"
+                            />
+                            <span className="break-words">
+                              {t('dash.diag.zeroClasses', {
+                                zero: zeroClassCount,
+                                topClass: topClass.name,
+                                topPct: topClass.pct.toFixed(1),
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {hasDefaultClassNames && (
+                        <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AlertTriangle
+                              size={14}
+                              strokeWidth={1.75}
+                              className="text-[var(--warning)] shrink-0"
+                            />
+                            <span className="break-words">
+                              {t('dash.diag.defaultClassNames', {
+                                range: `class_0..${dataset.categories.length - 1}`,
+                              })}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => yamlInputRef.current?.click()}
+                            className="shrink-0 text-[12px] font-medium text-[var(--accent-text-soft)] hover:underline"
+                          >
+                            {t('dash.diag.loadDataYaml')}
+                          </button>
+                        </div>
+                      )}
+
+                      {unlabeledImagesCount > 0 && (
+                        <div className="px-3 py-2 rounded-[4px] bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-between gap-3 text-[12.5px] text-[var(--text)]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AlertTriangle
+                              size={14}
+                              strokeWidth={1.75}
+                              className="text-[var(--warning)] shrink-0"
+                            />
+                            <span className="break-words">
+                              {t('dash.diag.unlabeledImages', {
+                                count: unlabeledImagesCount.toLocaleString(),
+                              })}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate('/explorer?class=__unlabeled__')}
+                            className="shrink-0 text-[12px] font-medium text-[var(--accent-text-soft)] hover:underline"
+                          >
+                            {t('dash.ctx.showInExplorer')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {health ? (
+                    <div className="space-y-2.5">
+                      <div className="issues">
+                        {healthCategories.map((cat) => {
+                          const active = selectedHealthCategory === cat.key;
+                          return (
+                            <button
+                              key={cat.key}
+                              type="button"
+                              onClick={() => setSelectedHealthCategory(active ? null : cat.key)}
+                              aria-pressed={active}
+                              data-warning={cat.count > 0}
+                            >
+                              <span>{cat.label}</span>
+                              <span className="font-mono tabular-nums font-semibold">
+                                {cat.count.toLocaleString()}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        <div className="px-2.5 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[12px] text-[var(--text-secondary)] flex items-center gap-2">
+                          <span>{t('dash.health.imbalance')}</span>
+                          <span className="font-mono tabular-nums font-semibold text-[var(--text)]">
+                            {`${health.imbalanceRatio.toFixed(1)}x`}
+                          </span>
+                        </div>
+                      </div>
+
+                      {activeHealthCategory ? (
+                        <div className="panel p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold text-[var(--text)]">
+                              {activeHealthCategory.label}
+                            </span>
+                            <span className="chip font-mono tabular-nums">
+                              {activeHealthCategory.count.toLocaleString()}
+                            </span>
+                          </div>
+                          {activeHealthCategory.items.length === 0 ? (
+                            <p className="text-[12px] text-[var(--text-muted)]">
+                              {t('dash.health.noCategoryIssues')}
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-56 overflow-auto">
+                              {activeHealthCategory.items.map((item) => (
+                                <button
+                                  key={`${activeHealthCategory.key}-${item.imageId}-${item.fileName}`}
+                                  type="button"
+                                  onClick={() => navigate(`/explorer?imageId=${item.imageId}`)}
+                                  className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
+                                  title={item.fileName}
+                                >
+                                  <span className="text-[var(--text)] truncate">{item.fileName}</span>
+                                  {item.count > 1 && (
+                                    <span className="chip shrink-0 tabular-nums">{item.count}</span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
                           )}
-                        </button>
-                      ))}
+                        </div>
+                      ) : (
+                        health.sampleIssues.length > 0 && (
+                          <div className="space-y-1.5">
+                            <ul className="space-y-1 text-[11.5px] font-mono text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border)] rounded-[4px] px-3 py-2">
+                              {health.sampleIssues.map((issue, idx) => (
+                                <li key={idx} className="truncate" title={issue}>
+                                  {issue}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3 py-2">
+                      <p className="text-muted">{t('dash.health.hint')}</p>
+                      <button className="btn-secondary" onClick={handleCheckHealth} disabled={checkingHealth}>
+                        <Activity size={14} />
+                        {t(checkingHealth ? 'dash.health.running' : 'dash.health.run')}
+                      </button>
                     </div>
                   )}
                 </div>
-              ) : (
-                health.sampleIssues.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11.5px] text-[var(--text-muted)]">
-                      {t('dash.health.clickCategoryHint')}
-                    </p>
-                    <ul className="space-y-1 text-[11.5px] font-mono text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border)] rounded-[4px] px-3 py-2">
-                      {health.sampleIssues.map((issue, idx) => (
-                        <li key={idx} className="truncate" title={issue}>
-                          {issue}
-                        </li>
-                      ))}
-                    </ul>
+              </section>
+            ) : (
+              <section className="quality">
+                <div className="panel-head flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <ScanSearch size={14.5} strokeWidth={1.75} className="text-[var(--text-secondary)]" />
+                    <h2 className="text-[13px] font-semibold text-[var(--text)]">{t('dash.quality.title')}</h2>
                   </div>
-                )
-              )}
-            </div>
-          ) : (
-            !hasAutoWarnings && (
-              <p className="text-[12px] text-[var(--text-muted)]">{t('dash.health.hint')}</p>
-            )
-          )}
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-head flex-wrap">
-          <div className="flex items-center gap-2">
-            <ScanSearch size={14.5} strokeWidth={1.75} className="text-[var(--text-secondary)]" />
-            <h2 className="text-[13px] font-semibold text-[var(--text)]">{t('dash.quality.title')}</h2>
-          </div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
-              <span>{t('dash.quality.hammingLabel')}</span>
-              <input
-                type="number"
-                min={2}
-                max={12}
-                value={qualityConfig.hammingThreshold}
-                onChange={(e) =>
-                  setQualityConfig((prev) => ({
-                    ...prev,
-                    hammingThreshold: Number(e.target.value),
-                  }))
-                }
-                disabled={analyzingQuality || cleaningQuality}
-                className="input h-[26px] w-14 px-2 text-right font-mono tabular-nums text-[12px]"
-              />
-            </label>
-            <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
-              <span>{t('dash.quality.blurLabel')}</span>
-              <input
-                type="number"
-                min={10}
-                max={250}
-                value={qualityConfig.blurThreshold}
-                onChange={(e) =>
-                  setQualityConfig((prev) => ({
-                    ...prev,
-                    blurThreshold: Number(e.target.value),
-                  }))
-                }
-                disabled={analyzingQuality || cleaningQuality}
-                className="input h-[26px] w-16 px-2 text-right font-mono tabular-nums text-[12px]"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={handleAnalyzeQuality}
-              disabled={analyzingQuality || cleaningQuality}
-              className="btn-secondary h-[28px] px-2.5 text-[12px]"
-            >
-              {analyzingQuality ? (
-                <Loader2 size={13.5} strokeWidth={1.75} className="animate-spin" />
-              ) : (
-                <ScanSearch size={13.5} strokeWidth={1.75} />
-              )}
-              <span>{analyzingQuality ? t('dash.quality.running') : t('dash.quality.run')}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="p-3.5 space-y-3">
-          {qualityNotice && (
-            <div
-              className={`${
-                qualityNotice.success ? 'result-ok' : 'result-fail'
-              } flex items-center justify-between gap-3 text-[12px]`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {qualityNotice.success ? (
-                  <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
-                ) : (
-                  <AlertTriangle size={14} strokeWidth={1.75} className="shrink-0" />
-                )}
-                <span className="truncate">{qualityNotice.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQualityNotice(null)}
-                aria-label={t('exp.close')}
-                className="shrink-0 p-0.5 rounded-[4px] text-current hover:bg-[var(--surface-hover)] transition-colors"
-              >
-                <X size={13.5} strokeWidth={1.75} />
-              </button>
-            </div>
-          )}
-
-          {!qualityReport ? (
-            <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.hint')}</p>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3 flex-wrap border-b border-[var(--border)] pb-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQualityTab('duplicates');
-                      setConfirmCleanTarget(null);
-                    }}
-                    className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium flex items-center gap-2 transition-colors ${
-                      qualityTab === 'duplicates'
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                        : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <span>{t('dash.quality.tabDuplicates')}</span>
-                    <span className="chip font-mono tabular-nums">
-                      {qualityReport.nearDuplicateCount}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQualityTab('blurry');
-                      setConfirmCleanTarget(null);
-                    }}
-                    className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium flex items-center gap-2 transition-colors ${
-                      qualityTab === 'blurry'
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                        : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <span>{t('dash.quality.tabBlurry')}</span>
-                    <span className="chip font-mono tabular-nums">
-                      {qualityReport.blurryItems.length}
-                    </span>
-                  </button>
-                </div>
-
-                {qualityTab === 'duplicates' ? (
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-[12px] text-[var(--text-secondary)] font-mono tabular-nums">
-                      {t('dash.quality.clustersFound', {
-                        clusters: qualityReport.nearDuplicateClusters.length,
-                        duplicates: qualityReport.nearDuplicateCount,
-                      })}
-                    </span>
-                    {duplicateIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmCleanTarget('duplicates')}
-                        disabled={cleaningQuality}
-                        className="btn-danger h-[26px] px-2.5 text-[11.5px]"
-                      >
-                        <Trash2 size={12.5} strokeWidth={1.75} />
-                        <span>
-                          {t('dash.quality.cleanDuplicates', { count: duplicateIds.length })}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-[12px] text-[var(--text-secondary)] font-mono tabular-nums">
-                      {t('dash.quality.blurryFound', {
-                        count: qualityReport.blurryItems.length,
-                      })}
-                    </span>
-                    {sortedBlurryItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setBlurryReviewIdx(0)}
-                        className="btn-secondary h-[24px] px-2 text-[11px]"
-                      >
-                        {t('dash.quality.reviewBtn')}
-                      </button>
-                    )}
-                    {blurryIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmCleanTarget('blurry')}
-                        disabled={cleaningQuality}
-                        className="btn-danger h-[26px] px-2.5 text-[11.5px]"
-                      >
-                        <Trash2 size={12.5} strokeWidth={1.75} />
-                        <span>
-                          {t('dash.quality.cleanBlurry', { count: blurryIds.length })}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {confirmCleanTarget && (
-                <div className="px-3 py-2 rounded-[4px] bg-[var(--danger-soft)] border border-danger/30 flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--text)]">
-                    <AlertTriangle size={14} strokeWidth={1.75} className="text-[var(--danger)] shrink-0" />
-                    <span>
-                      {t('dash.quality.cleanConfirm', {
-                        count:
-                          confirmCleanTarget === 'duplicates'
-                            ? duplicateIds.length
-                            : blurryIds.length,
-                      })}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                    <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                      <span>{'Hamming ≤'}</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={12}
+                        value={qualityConfig.hammingThreshold}
+                        onChange={(e) =>
+                          setQualityConfig((prev) => ({
+                            ...prev,
+                            hammingThreshold: Number(e.target.value),
+                          }))
+                        }
+                        disabled={analyzingQuality || cleaningQuality}
+                        className="input h-[26px] w-14 px-2 text-right font-mono tabular-nums text-[12px]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                      <span>{'Laplacian <'}</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={250}
+                        value={qualityConfig.blurThreshold}
+                        onChange={(e) =>
+                          setQualityConfig((prev) => ({
+                            ...prev,
+                            blurThreshold: Number(e.target.value),
+                          }))
+                        }
+                        disabled={analyzingQuality || cleaningQuality}
+                        className="input h-[26px] w-16 px-2 text-right font-mono tabular-nums text-[12px]"
+                      />
+                    </label>
                     <button
                       type="button"
-                      onClick={() => setConfirmCleanTarget(null)}
-                      disabled={cleaningQuality}
-                      className="btn-secondary h-[26px] px-2.5 text-[11.5px]"
+                      onClick={handleAnalyzeQuality}
+                      disabled={analyzingQuality || cleaningQuality}
+                      className="btn-secondary h-[28px] px-2.5 text-[12px]"
                     >
-                      {t('exp.cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleConfirmCleanQuality}
-                      disabled={cleaningQuality}
-                      className="btn-danger h-[26px] px-2.5 text-[11.5px]"
-                    >
-                      {cleaningQuality && (
-                        <Loader2 size={12.5} strokeWidth={1.75} className="animate-spin" />
-                      )}
-                      <span>{t('exp.confirmDelete')}</span>
+                      <ScanSearch size={13.5} strokeWidth={1.75} />
+                      <span>{analyzingQuality ? t('dash.quality.running') : t('dash.quality.run')}</span>
                     </button>
                   </div>
                 </div>
-              )}
 
-              {qualityTab === 'duplicates' ? (
-                qualityReport.nearDuplicateClusters.length === 0 ? (
-                  <p className="text-[12px] text-[var(--text-muted)]">
-                    {t('dash.quality.noDuplicates')}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="space-y-2 max-h-72 overflow-auto pr-0.5">
-                      {pagedDupClusters.map((cluster, localIdx) => {
-                        const clusterIdx = dupStart + localIdx;
-                        return (
-                          <div
-                            key={cluster.clusterId}
-                            className="p-2.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2"
+                <div className="p-3.5 space-y-3">
+                  {qualityNotice && (
+                    <div
+                      className={`${
+                        qualityNotice.success ? 'result-ok' : 'result-fail'
+                      } flex items-center justify-between gap-3 text-[12px]`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {qualityNotice.success ? (
+                          <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0" />
+                        ) : (
+                          <AlertTriangle size={14} strokeWidth={1.75} className="shrink-0" />
+                        )}
+                        <span className="truncate">{qualityNotice.message}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQualityNotice(null)}
+                        aria-label={t('exp.close')}
+                        className="shrink-0 p-0.5 rounded-[4px] text-current hover:bg-[var(--surface-hover)] transition-colors"
+                      >
+                        <X size={13.5} strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  )}
+
+                  {!qualityReport ? (
+                    <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.hint')}</p>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-[var(--border)] pb-2">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQualityTab('duplicates');
+                              setConfirmCleanTarget(null);
+                            }}
+                            className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium flex items-center gap-2 transition-colors ${
+                              qualityTab === 'duplicates'
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                                : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text)]'
+                            }`}
                           >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span>{t('dash.quality.tabDuplicates')}</span>
+                            <span className="chip font-mono tabular-nums">{qualityReport.nearDuplicateCount}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQualityTab('blurry');
+                              setConfirmCleanTarget(null);
+                            }}
+                            className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium flex items-center gap-2 transition-colors ${
+                              qualityTab === 'blurry'
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                                : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text)]'
+                            }`}
+                          >
+                            <span>{t('dash.quality.tabBlurry')}</span>
+                            <span className="chip font-mono tabular-nums">{qualityReport.blurryItems.length}</span>
+                          </button>
+                        </div>
+
+                        {qualityTab === 'duplicates' ? (
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-[12px] text-[var(--text-secondary)] font-mono tabular-nums">
+                              {t('dash.quality.clustersFound', {
+                                clusters: qualityReport.nearDuplicateClusters.length,
+                                duplicates: qualityReport.nearDuplicateCount,
+                              })}
+                            </span>
+                            {duplicateIds.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
-                                className="inline-flex items-center gap-2 min-w-0 text-left hover:underline"
-                                title={cluster.keepFileName}
+                                onClick={() => setConfirmCleanTarget('duplicates')}
+                                disabled={cleaningQuality}
+                                className="btn-danger h-[26px] px-2.5 text-[11.5px]"
                               >
-                                <span className="px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 shrink-0">
-                                  {t('dash.quality.keepLabel')}
-                                </span>
-                                <span className="font-mono text-[12px] text-[var(--text)] truncate">
-                                  {cluster.keepFileName}
-                                </span>
+                                <Trash2 size={12.5} strokeWidth={1.75} />
+                                <span>{t('dash.quality.cleanDuplicates', { count: duplicateIds.length })}</span>
                               </button>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="chip font-mono tabular-nums">
-                                  {`${cluster.avgSimilarityPct.toFixed(0)}%`}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
-                                  className="btn-secondary h-[24px] px-2 text-[11px]"
-                                >
-                                  {t('dash.quality.compareBtn')}
-                                </button>
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                              {cluster.duplicateImageIds.map((dupId, dIdx) => {
-                                const dupName = cluster.duplicateFileNames[dIdx] ?? `#${dupId}`;
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-[12px] text-[var(--text-secondary)] font-mono tabular-nums">
+                              {t('dash.quality.blurryFound', {
+                                count: qualityReport.blurryItems.length,
+                              })}
+                            </span>
+                            {sortedBlurryItems.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setBlurryReviewIdx(0)}
+                                className="btn-secondary h-[24px] px-2 text-[11px]"
+                              >
+                                {t('dash.quality.reviewBtn')}
+                              </button>
+                            )}
+                            {blurryIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCleanTarget('blurry')}
+                                disabled={cleaningQuality}
+                                className="btn-danger h-[26px] px-2.5 text-[11.5px]"
+                              >
+                                <Trash2 size={12.5} strokeWidth={1.75} />
+                                <span>{t('dash.quality.cleanBlurry', { count: blurryIds.length })}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {confirmCleanTarget && (
+                        <div className="px-3 py-2 rounded-[4px] bg-[var(--danger-soft)] border border-danger/30 flex items-center justify-between gap-3 flex-wrap">
+                          <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--text)]">
+                            <AlertTriangle size={14} strokeWidth={1.75} className="text-[var(--danger)] shrink-0" />
+                            <span>
+                              {t('dash.quality.cleanConfirm', {
+                                count: confirmCleanTarget === 'duplicates' ? duplicateIds.length : blurryIds.length,
+                              })}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCleanTarget(null)}
+                              disabled={cleaningQuality}
+                              className="btn-secondary h-[26px] px-2.5 text-[11.5px]"
+                            >
+                              {t('exp.cancel')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleConfirmCleanQuality}
+                              disabled={cleaningQuality}
+                              className="btn-danger h-[26px] px-2.5 text-[11.5px]"
+                            >
+                              {cleaningQuality && (
+                                <Loader2 size={12.5} strokeWidth={1.75} className="animate-spin" />
+                              )}
+                              <span>{t('exp.confirmDelete')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {qualityTab === 'duplicates' ? (
+                        qualityReport.nearDuplicateClusters.length === 0 ? (
+                          <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.noDuplicates')}</p>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="space-y-2 max-h-72 overflow-auto pr-0.5">
+                              {pagedDupClusters.map((cluster, localIdx) => {
+                                const clusterIdx = dupStart + localIdx;
                                 return (
-                                  <button
-                                    key={`${cluster.clusterId}-${dupId}`}
-                                    type="button"
-                                    onClick={() => setCompareTarget({ clusterIdx, copyIdx: dIdx })}
-                                    className="px-2 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] flex items-center gap-2 text-left transition-colors min-w-0"
-                                    title={dupName}
+                                  <div
+                                    key={cluster.clusterId}
+                                    className="p-2.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2"
                                   >
-                                    <span className="px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text-soft)] shrink-0">
-                                      {t('dash.quality.dropLabel')}
-                                    </span>
-                                    <span className="font-mono text-[11.5px] text-[var(--text-secondary)] truncate">
-                                      {dupName}
-                                    </span>
-                                  </button>
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
+                                        className="inline-flex items-center gap-2 min-w-0 text-left hover:underline"
+                                        title={cluster.keepFileName}
+                                      >
+                                        <span className="px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 shrink-0">
+                                          {t('dash.quality.keepLabel')}
+                                        </span>
+                                        <span className="font-mono text-[12px] text-[var(--text)] truncate">
+                                          {cluster.keepFileName}
+                                        </span>
+                                      </button>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <span className="chip font-mono tabular-nums">
+                                          {`${cluster.avgSimilarityPct.toFixed(0)}%`}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
+                                          className="btn-secondary h-[24px] px-2 text-[11px]"
+                                        >
+                                          {t('dash.quality.compareBtn')}
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                      {cluster.duplicateImageIds.map((dupId, dIdx) => {
+                                        const dupName = cluster.duplicateFileNames[dIdx] ?? `#${dupId}`;
+                                        return (
+                                          <button
+                                            key={`${cluster.clusterId}-${dupId}`}
+                                            type="button"
+                                            onClick={() => setCompareTarget({ clusterIdx, copyIdx: dIdx })}
+                                            className="px-2 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] flex items-center gap-2 text-left transition-colors min-w-0"
+                                            title={dupName}
+                                          >
+                                            <span className="px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text-soft)] shrink-0">
+                                              {t('dash.quality.dropLabel')}
+                                            </span>
+                                            <span className="font-mono text-[11.5px] text-[var(--text-secondary)] truncate">
+                                              {dupName}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
                                 );
                               })}
                             </div>
+                            {renderQualityPager(safeDupPage, dupTotalPages, setDupPage)}
                           </div>
-                        );
-                      })}
+                        )
+                      ) : sortedBlurryItems.length === 0 ? (
+                        <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.noBlurry')}</p>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-72 overflow-auto pr-0.5">
+                            {pagedBlurryItems.map((item, localIdx) => {
+                              const idx = blurStart + localIdx;
+                              return (
+                                <button
+                                  key={item.imageId}
+                                  type="button"
+                                  onClick={() => setBlurryReviewIdx(idx)}
+                                  className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
+                                  title={item.fileName}
+                                >
+                                  <span className="text-[var(--text)] truncate">{item.fileName}</span>
+                                  <span className="chip shrink-0 tabular-nums">
+                                    {`${t('dash.quality.sharpnessScore')}: ${item.sharpnessScore.toFixed(1)}`}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {renderQualityPager(safeBlurryPage, blurryTotalPages, setBlurryPage)}
+                        </div>
+                      )}
                     </div>
-                    {renderQualityPager(safeDupPage, dupTotalPages, setDupPage)}
-                  </div>
-                )
-              ) : sortedBlurryItems.length === 0 ? (
-                <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.noBlurry')}</p>
-              ) : (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-72 overflow-auto pr-0.5">
-                    {pagedBlurryItems.map((item, localIdx) => {
-                      const idx = blurStart + localIdx;
-                      return (
-                        <button
-                          key={item.imageId}
-                          type="button"
-                          onClick={() => setBlurryReviewIdx(idx)}
-                          className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
-                          title={item.fileName}
-                        >
-                          <span className="text-[var(--text)] truncate">{item.fileName}</span>
-                          <span className="chip shrink-0 tabular-nums">
-                            {`${t('dash.quality.sharpnessScore')}: ${item.sharpnessScore.toFixed(1)}`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {renderQualityPager(safeBlurryPage, blurryTotalPages, setBlurryPage)}
+                  )}
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {stats && stats.totalAnnotations > 0 && <BBoxAnalyticsPanel dataset={dataset} />}
-
-      <section className="panel overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-3 flex-wrap">
-          <h2 className="text-[13px] font-semibold text-[var(--text)]">
-            {t('dash.classDistribution')}
-          </h2>
-          <div className="flex items-center gap-3">
-            <label className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={hideEmpty}
-                onChange={(e) => setHideEmpty(e.target.checked)}
-                className="accent-[var(--accent)] rounded-[2px] cursor-pointer"
-              />
-              <span>{t('dash.table.hideEmpty')}</span>
-            </label>
-            <div className="relative">
-              <Search
-                size={13}
-                strokeWidth={1.75}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
-              />
-              <input
-                type="text"
-                value={classSearch}
-                onChange={(e) => setClassSearch(e.target.value)}
-                placeholder={t('dash.table.search')}
-                className="input h-[28px] pl-7 w-48 text-[12px] font-mono"
-              />
-            </div>
+              </section>
+            )}
           </div>
         </div>
-
-        {dataset.categories.length === 0 ? (
-          <p className="text-center text-[var(--text-muted)] py-8 text-[12.5px]">
-            {t('dash.noClasses')}
-          </p>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse">
-                <thead>
-                  <tr className="bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-muted)]">
-                    <th className="px-3.5 py-2 text-left">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('name')}
-                        className="inline-flex items-center gap-1 hover:text-[var(--text)] transition-colors"
-                      >
-                        <span>{t('dash.table.colClass')}</span>
-                        {renderSortIcon('name')}
-                      </button>
-                    </th>
-                    <th className="px-3.5 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('annotations')}
-                        className="inline-flex items-center justify-end gap-1 hover:text-[var(--text)] transition-colors"
-                      >
-                        <span>{t('dash.table.colAnnotations')}</span>
-                        {renderSortIcon('annotations')}
-                      </button>
-                    </th>
-                    <th className="px-3.5 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('images')}
-                        className="inline-flex items-center justify-end gap-1 hover:text-[var(--text)] transition-colors"
-                      >
-                        <span>{t('dash.table.colImages')}</span>
-                        {renderSortIcon('images')}
-                      </button>
-                    </th>
-                    <th className="px-3.5 py-2 text-left w-56">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('pct')}
-                        className="inline-flex items-center gap-1 hover:text-[var(--text)] transition-colors"
-                      >
-                        <span>{t('dash.table.colDist')}</span>
-                        {renderSortIcon('pct')}
-                      </button>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayedRows.map((row) => renderClassRow(row, row.annotations === 0))}
-                  {showCollapsibleEmpty &&
-                    showEmptyExpanded &&
-                    emptyRows.map((row) => renderClassRow(row, true))}
-                </tbody>
-              </table>
-            </div>
-
-            {visibleRows.length === 0 && !showCollapsibleEmpty && (
-              <p className="text-center text-[var(--text-muted)] py-6 text-[12px]">
-                {t('dash.noClasses')}
-              </p>
-            )}
-
-            {hasMoreClasses && (
-              <button
-                type="button"
-                onClick={() => setShowAllClasses((prev) => !prev)}
-                className="w-full px-3.5 py-2 text-left text-[12px] font-medium text-[var(--accent-text-soft)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
-              >
-                {showAllClasses ? (
-                  <ChevronDown size={13} strokeWidth={1.75} />
-                ) : (
-                  <ChevronRight size={13} strokeWidth={1.75} />
-                )}
-                <span>
-                  {showAllClasses
-                    ? t('dash.showLessClasses')
-                    : t('dash.showAllClasses', { count: visibleRows.length.toLocaleString() })}
-                </span>
-              </button>
-            )}
-
-            {showCollapsibleEmpty && (
-              <button
-                type="button"
-                onClick={() => setShowEmptyExpanded((prev) => !prev)}
-                className="w-full px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
-              >
-                {showEmptyExpanded ? (
-                  <ChevronDown size={13} strokeWidth={1.75} />
-                ) : (
-                  <ChevronRight size={13} strokeWidth={1.75} />
-                )}
-                <span>
-                  {showEmptyExpanded
-                    ? t('dash.table.collapseEmpty', { count: emptyRows.length })
-                    : t('dash.table.showEmpty', { count: emptyRows.length })}
-                </span>
-              </button>
-            )}
-          </>
-        )}
-      </section>
-
+      </div>
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
@@ -1583,34 +1569,28 @@ export default function Dashboard() {
         />
       )}
 
-      {compareTarget &&
-        qualityReport &&
-        qualityReport.nearDuplicateClusters.length > 0 &&
-        dataset && (
-          <DuplicateCompareModal
-            clusters={qualityReport.nearDuplicateClusters}
-            initialClusterIdx={compareTarget.clusterIdx}
-            initialCopyIdx={compareTarget.copyIdx}
-            dataset={dataset}
-            onClose={() => setCompareTarget(null)}
-            onDeleteCopy={handleDeleteDuplicateCopy}
-            onOpenInExplorer={handleOpenInExplorerFromModal}
-          />
-        )}
+      {compareTarget && qualityReport && qualityReport.nearDuplicateClusters.length > 0 && dataset && (
+        <DuplicateCompareModal
+          clusters={qualityReport.nearDuplicateClusters}
+          initialClusterIdx={compareTarget.clusterIdx}
+          initialCopyIdx={compareTarget.copyIdx}
+          dataset={dataset}
+          onClose={() => setCompareTarget(null)}
+          onDeleteCopy={handleDeleteDuplicateCopy}
+          onOpenInExplorer={handleOpenInExplorerFromModal}
+        />
+      )}
 
-      {blurryReviewIdx !== null &&
-        qualityReport &&
-        qualityReport.blurryItems.length > 0 &&
-        dataset && (
-          <BlurryReviewModal
-            items={sortedBlurryItems}
-            initialIdx={blurryReviewIdx}
-            dataset={dataset}
-            onClose={() => setBlurryReviewIdx(null)}
-            onDeleteImage={handleDeleteDuplicateCopy}
-            onOpenInExplorer={handleOpenInExplorerFromModal}
-          />
-        )}
+      {blurryReviewIdx !== null && qualityReport && qualityReport.blurryItems.length > 0 && dataset && (
+        <BlurryReviewModal
+          items={sortedBlurryItems}
+          initialIdx={blurryReviewIdx}
+          dataset={dataset}
+          onClose={() => setBlurryReviewIdx(null)}
+          onDeleteImage={handleDeleteDuplicateCopy}
+          onOpenInExplorer={handleOpenInExplorerFromModal}
+        />
+      )}
     </div>
   );
 }
