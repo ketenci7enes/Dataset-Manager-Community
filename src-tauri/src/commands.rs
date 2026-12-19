@@ -13,7 +13,7 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
-use tauri::{command, Emitter};
+use tauri::{command, Emitter, Manager};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct QualityCacheKey {
@@ -71,14 +71,36 @@ pub async fn detect_workspace_format(path: String) -> Result<DetectedFormat, Str
         .map_err(|e| e.to_string())
 }
 
+fn map_anyhow_error(err: anyhow::Error, ctx: &str, default_code: &str) -> String {
+    match err.downcast::<std::io::Error>() {
+        Ok(io_err) => crate::errors::from_io(io_err, ctx),
+        Err(other) => {
+            let msg = other.to_string();
+            let lower = msg.to_ascii_lowercase();
+            let code = if lower.contains("not found") || lower.contains("does not exist") {
+                "path_not_found"
+            } else if lower.contains("permission denied") || lower.contains("access is denied") {
+                "permission_denied"
+            } else if lower.contains("cancelled") {
+                "cancelled"
+            } else if lower.contains("unknown dataset format") {
+                "unknown_format"
+            } else {
+                default_code
+            };
+            crate::errors::coded(code, msg)
+        }
+    }
+}
+
 #[command]
 pub async fn prepare_workspace(path: String) -> Result<PrepareWorkspaceResult, String> {
     let input = PathBuf::from(path);
     let (resolved, detected_format, extracted_from_archive, display_name) =
         tokio::task::spawn_blocking(move || workspace::detector::prepare_workspace_path(&input))
             .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::errors::coded("io_error", e))?
+            .map_err(|e| map_anyhow_error(e, "prepare_workspace", "workspace_error"))?;
     Ok(PrepareWorkspaceResult {
         resolved_path: resolved.to_string_lossy().to_string(),
         detected_format,
@@ -106,8 +128,8 @@ pub async fn scan_workspace(window: tauri::Window, path: String, options: Option
         workspace::scanner::scan_workspace(&path_buf, options)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| crate::errors::coded("io_error", e))?
+    .map_err(|e| map_anyhow_error(e, "scan_workspace", "scan_failed"))?;
 
     if cache_full {
         *LAST_DATASET.lock() = Some(result.clone());
@@ -131,6 +153,7 @@ pub async fn scan_workspace(window: tauri::Window, path: String, options: Option
 
 #[command]
 pub async fn convert_format(
+    app: tauri::AppHandle,
     source: Option<UnifiedDataset>,
     target_format: DetectedFormat,
     options: ConvertOptions,
@@ -148,7 +171,15 @@ pub async fn convert_format(
     let source_root = source.info.path.clone();
     let dir_existed = Path::new(&output_dir).exists();
     let result = tokio::task::spawn_blocking(move || {
-        converter::pipeline::convert_dataset(source, target_format, output_dir, options)
+        let _job_guard = crate::jobs::start_job();
+        let emitter = crate::jobs::make_throttled_emitter(app, "convert");
+        converter::pipeline::convert_dataset_with_progress(
+            source,
+            target_format,
+            output_dir,
+            options,
+            Some(&emitter),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -200,6 +231,7 @@ pub async fn export_label_studio(
 
 #[command]
 pub async fn organize_files(
+    app: tauri::AppHandle,
     dataset: Option<UnifiedDataset>,
     config: OrganizeConfig,
 ) -> Result<OperationResult, String> {
@@ -207,7 +239,9 @@ pub async fn organize_files(
     let config_dry_run = config.dry_run;
     let source_root = dataset.info.path.clone();
     let result = tokio::task::spawn_blocking(move || {
-        organizer::renamer::organize_dataset(dataset, config)
+        let _job_guard = crate::jobs::start_job();
+        let emitter = crate::jobs::make_throttled_emitter(app, "organize");
+        organizer::renamer::organize_dataset_with_progress(dataset, config, Some(&emitter))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -250,12 +284,15 @@ pub async fn organize_files(
 
 #[command]
 pub async fn mix_datasets(
+    app: tauri::AppHandle,
     sources: Vec<MixSource>,
     config: MixConfig,
 ) -> Result<OperationResult, String> {
     let first_source = sources.first().map(|s| s.path.clone()).unwrap_or_default();
     let result = tokio::task::spawn_blocking(move || {
-        mixer::mixer::mix_datasets(sources, config)
+        let _job_guard = crate::jobs::start_job();
+        let emitter = crate::jobs::make_throttled_emitter(app, "mix");
+        mixer::mixer::mix_datasets_with_progress(sources, config, Some(&emitter))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -290,6 +327,7 @@ pub async fn preview_augmentation(
 
 #[command]
 pub async fn run_augmentation(
+    app: tauri::AppHandle,
     dataset: Option<UnifiedDataset>,
     pipeline: AugmentPipeline,
     output_dir: String,
@@ -298,7 +336,14 @@ pub async fn run_augmentation(
     let source_root = dataset.info.path.clone();
     let dir_existed = Path::new(&output_dir).exists();
     let result = tokio::task::spawn_blocking(move || {
-        crate::augment::pipeline::run_augmentation(dataset, pipeline, output_dir)
+        let _job_guard = crate::jobs::start_job();
+        let emitter = crate::jobs::make_throttled_emitter(app, "augment");
+        crate::augment::pipeline::run_augmentation_with_progress(
+            dataset,
+            pipeline,
+            output_dir,
+            Some(&emitter),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -324,13 +369,16 @@ pub async fn run_augmentation(
 
 #[command]
 pub async fn split_dataset(
+    app: tauri::AppHandle,
     dataset: Option<UnifiedDataset>,
     config: SplitConfig,
 ) -> Result<OperationResult, String> {
     let dataset = resolve_dataset(dataset)?;
     let source_root = dataset.info.path.clone();
     let result = tokio::task::spawn_blocking(move || {
-        splitter::splitter::split_dataset(dataset, config)
+        let _job_guard = crate::jobs::start_job();
+        let emitter = crate::jobs::make_throttled_emitter(app, "split");
+        splitter::splitter::split_dataset_with_progress(dataset, config, Some(&emitter))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -482,11 +530,69 @@ fn clamp_thumbnail_size(max_size: Option<u32>) -> u32 {
     max_size.unwrap_or(256).clamp(1, MAX_THUMBNAIL_SIZE)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailCacheStats {
+    pub bytes: u64,
+    pub file_count: usize,
+}
+
+fn thumbnail_cache_dir(app: &tauri::AppHandle) -> PathBuf {
+    app.path()
+        .app_cache_dir()
+        .map(|d| d.join("thumbs"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("dataset-manager-thumbs"))
+}
+
+fn thumbnail_cache_stats_in_dir(cache_dir: &Path) -> ThumbnailCacheStats {
+    if !cache_dir.exists() {
+        return ThumbnailCacheStats {
+            bytes: 0,
+            file_count: 0,
+        };
+    }
+    let mut bytes = 0u64;
+    let mut file_count = 0usize;
+    for entry in walkdir::WalkDir::new(cache_dir)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if entry.file_type().is_file() {
+            bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            file_count += 1;
+        }
+    }
+    ThumbnailCacheStats { bytes, file_count }
+}
+
+fn clear_thumbnail_cache_in_dir(cache_dir: &Path) -> Result<u64, String> {
+    if !cache_dir.exists() {
+        return Ok(0);
+    }
+    let mut freed = 0u64;
+    for entry in walkdir::WalkDir::new(cache_dir)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if entry.file_type().is_file() {
+            let file_len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(entry.path()).is_ok() {
+                freed += file_len;
+            }
+        }
+    }
+    Ok(freed)
+}
+
 #[command]
-pub async fn generate_thumbnail(image_path: String, max_size: Option<u32>) -> Result<String, String> {
+pub async fn generate_thumbnail(
+    app: tauri::AppHandle,
+    image_path: String,
+    max_size: Option<u32>,
+) -> Result<String, String> {
     let size = clamp_thumbnail_size(max_size);
+    let cache_dir = thumbnail_cache_dir(&app);
     tokio::task::spawn_blocking(move || {
-        let cache_dir = std::env::temp_dir().join("dataset-manager-thumbs");
         let _ = std::fs::create_dir_all(&cache_dir);
         build_cached_thumbnail(&image_path, size, &cache_dir)
     })
@@ -495,10 +601,14 @@ pub async fn generate_thumbnail(image_path: String, max_size: Option<u32>) -> Re
 }
 
 #[command]
-pub async fn generate_thumbnails_batch(image_paths: Vec<String>, max_size: Option<u32>) -> Result<Vec<String>, String> {
+pub async fn generate_thumbnails_batch(
+    app: tauri::AppHandle,
+    image_paths: Vec<String>,
+    max_size: Option<u32>,
+) -> Result<Vec<String>, String> {
     let size = clamp_thumbnail_size(max_size);
+    let cache_dir = thumbnail_cache_dir(&app);
     tokio::task::spawn_blocking(move || {
-        let cache_dir = std::env::temp_dir().join("dataset-manager-thumbs");
         let _ = std::fs::create_dir_all(&cache_dir);
         image_paths
             .par_iter()
@@ -510,9 +620,80 @@ pub async fn generate_thumbnails_batch(image_paths: Vec<String>, max_size: Optio
 }
 
 #[command]
+pub async fn get_thumbnail_cache_stats(
+    app: tauri::AppHandle,
+) -> Result<ThumbnailCacheStats, String> {
+    let cache_dir = thumbnail_cache_dir(&app);
+    tokio::task::spawn_blocking(move || Ok(thumbnail_cache_stats_in_dir(&cache_dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[command]
+pub async fn clear_thumbnail_cache(app: tauri::AppHandle) -> Result<u64, String> {
+    let cache_dir = thumbnail_cache_dir(&app);
+    tokio::task::spawn_blocking(move || clear_thumbnail_cache_in_dir(&cache_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[command]
 pub async fn cancel_scan() -> Result<String, String> {
     crate::workspace::scanner::set_scan_cancelled(true);
     Ok("Scan cancellation requested".to_string())
+}
+
+#[command]
+pub fn cancel_active_job() -> Result<(), String> {
+    crate::jobs::cancel_job();
+    crate::workspace::scanner::set_scan_cancelled(true);
+    Ok(())
+}
+
+#[command]
+pub fn reveal_in_folder(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    if !target.exists() {
+        return Err(crate::errors::coded(
+            "path_not_found",
+            format!("Path does not exist: {}", path),
+        ));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", path));
+        } else {
+            cmd.arg(&path);
+        }
+        cmd.spawn()
+            .map_err(|e| crate::errors::from_io(e, "Failed to open folder"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if target.is_file() {
+            cmd.arg("-R").arg(&path);
+        } else {
+            cmd.arg(&path);
+        }
+        cmd.spawn()
+            .map_err(|e| crate::errors::from_io(e, "Failed to open folder"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if target.is_file() {
+            target.parent().unwrap_or(target)
+        } else {
+            target
+        };
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| crate::errors::from_io(e, "Failed to open folder"))?;
+    }
+    Ok(())
 }
 
 struct ImageHealthInspection {
@@ -727,10 +908,164 @@ fn compute_dataset_health(dataset: &UnifiedDataset) -> DatasetHealthReport {
 /// Removes an image and its sidecar label from disk.
 ///
 /// `source_path` is derived from untrusted annotation files (COCO `file_name`, Label Studio
-/// URLs, ...), so only files that really are images are deleted, and sidecar labels are
-/// only removed for formats that use them and only inside the dataset root. This keeps a
-/// crafted dataset from turning "delete image" into "delete any file the user owns".
-fn delete_image_files(root: &Path, item: &crate::formats::unified::UnifiedImage) -> Result<(), String> {
+/// URLs, ...), so only files that really are images and live inside the dataset root are
+/// deleted, and sidecar labels are only removed for formats that use them and only inside
+/// the same root. This keeps a crafted dataset from turning "delete image" into "delete
+/// any file the user owns".
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TrashEntry {
+    original_rel: String,
+    trashed_name: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TrashManifest {
+    batch_id: String,
+    entries: Vec<TrashEntry>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteImagesResponse {
+    pub removed_ids: Vec<u64>,
+    pub trash_batch_id: Option<String>,
+    pub trashed_count: usize,
+}
+
+fn new_trash_batch_id() -> String {
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let uid = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}_{}", ts, uid)
+}
+
+fn is_valid_batch_id(batch_id: &str) -> bool {
+    !batch_id.is_empty()
+        && batch_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn has_trash_path_component(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .map(|s| s.eq_ignore_ascii_case(".dm-trash"))
+            .unwrap_or(false)
+    })
+}
+
+fn move_file_safe(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            std::fs::copy(src, dst).map_err(|copy_err| {
+                format!(
+                    "Failed to move {} to {}: {}; copy fallback failed: {}",
+                    src.display(),
+                    dst.display(),
+                    rename_err,
+                    copy_err
+                )
+            })?;
+            std::fs::remove_file(src).map_err(|rm_err| {
+                let _ = std::fs::remove_file(dst);
+                format!(
+                    "Failed to remove source {} after copy: {}",
+                    src.display(),
+                    rm_err
+                )
+            })
+        }
+    }
+}
+
+fn relative_path_within(root: &Path, target: &Path) -> Result<String, String> {
+    let canon_root = root.canonicalize().map_err(|e| e.to_string())?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Path has no parent: {}", target.display()))?;
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| format!("Path has no file name: {}", target.display()))?;
+    let canon_parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let resolved = canon_parent.join(file_name);
+    let rel = resolved.strip_prefix(&canon_root).map_err(|_| {
+        format!(
+            "Path {} is outside dataset root {}",
+            target.display(),
+            root.display()
+        )
+    })?;
+    let mut parts = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(s) => {
+                parts.push(s.to_string_lossy().to_string());
+            }
+            _ => {
+                return Err(format!(
+                    "Invalid relative path component in {}",
+                    rel.display()
+                ))
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err("Target path equals dataset root".to_string());
+    }
+    Ok(parts.join("/"))
+}
+
+fn move_single_file_to_trash(
+    root: &Path,
+    batch_dir: &Path,
+    target: &Path,
+    entries: &mut Vec<TrashEntry>,
+) -> Result<(), String> {
+    let original_rel = relative_path_within(root, target)?;
+    if has_trash_path_component(Path::new(&original_rel)) {
+        return Ok(());
+    }
+    let raw_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let safe_name = crate::workspace::safe_path::sanitize_file_name(raw_name, "file");
+    let trashed_name = crate::workspace::safe_path::sanitize_file_name(
+        &format!("{}_{}", entries.len(), safe_name),
+        "file",
+    );
+    let dst = batch_dir.join(&trashed_name);
+    move_file_safe(target, &dst)?;
+    entries.push(TrashEntry {
+        original_rel,
+        trashed_name,
+    });
+    Ok(())
+}
+
+fn write_trash_manifest(
+    batch_dir: &Path,
+    batch_id: &str,
+    entries: &[TrashEntry],
+) -> Result<(), String> {
+    let manifest = TrashManifest {
+        batch_id: batch_id.to_string(),
+        entries: entries.to_vec(),
+    };
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    std::fs::write(batch_dir.join("manifest.json"), json).map_err(|e| e.to_string())
+}
+
+fn delete_image_files(
+    root: &Path,
+    batch_dir: &Path,
+    item: &crate::formats::unified::UnifiedImage,
+    entries: &mut Vec<TrashEntry>,
+) -> Result<(), String> {
     use crate::workspace::safe_path::{has_image_extension, is_within};
 
     let clean = item
@@ -738,13 +1073,12 @@ fn delete_image_files(root: &Path, item: &crate::formats::unified::UnifiedImage)
         .strip_prefix("file://")
         .unwrap_or(&item.source_path);
     let img_path = Path::new(clean);
-    if !has_image_extension(img_path) {
+    if !has_image_extension(img_path) || !is_within(root, img_path) {
         return Ok(());
     }
     if let Ok(meta) = std::fs::symlink_metadata(img_path) {
         if !meta.is_dir() {
-            // For a symlink this removes the link itself, never its target.
-            std::fs::remove_file(img_path).map_err(|e| e.to_string())?;
+            move_single_file_to_trash(root, batch_dir, img_path, entries)?;
         }
     }
 
@@ -775,21 +1109,27 @@ fn delete_image_files(root: &Path, item: &crate::formats::unified::UnifiedImage)
             .map(|m| m.is_file())
             .unwrap_or(false);
         if is_plain_file && is_within(root, &lbl_path) {
-            let _ = std::fs::remove_file(&lbl_path);
+            move_single_file_to_trash(root, batch_dir, &lbl_path, entries)?;
         }
     }
     Ok(())
 }
 
-fn delete_dataset_images_inner(dataset: &mut UnifiedDataset, image_ids: &[u64], delete_files: bool) -> Result<(), String> {
+fn delete_dataset_images_inner(
+    dataset: &mut UnifiedDataset,
+    image_ids: &[u64],
+    delete_files: bool,
+) -> Result<(Vec<u64>, Option<String>, usize), String> {
     if image_ids.is_empty() {
-        return Err("No images specified".to_string());
+        return Err(crate::errors::coded("invalid_parameter", "No images specified"));
     }
     let id_set: std::collections::HashSet<u64> = image_ids.iter().copied().collect();
     let mut removed = Vec::new();
+    let mut removed_ids = Vec::new();
     let mut kept = Vec::with_capacity(dataset.images.len());
     for img in dataset.images.drain(..) {
         if id_set.contains(&img.id) {
+            removed_ids.push(img.id);
             removed.push(img);
         } else {
             kept.push(img);
@@ -797,14 +1137,30 @@ fn delete_dataset_images_inner(dataset: &mut UnifiedDataset, image_ids: &[u64], 
     }
     if removed.is_empty() {
         dataset.images = kept;
-        return Err("Image not found in dataset".to_string());
+        return Err(crate::errors::coded("path_not_found", "Image not found in dataset"));
     }
     dataset.images = kept;
 
+    let mut trash_batch_id: Option<String> = None;
+    let mut trashed_count: usize = 0;
+
     if delete_files {
         let root = PathBuf::from(dataset.info.path.trim());
+        let batch_id = new_trash_batch_id();
+        let batch_dir = root.join(".dm-trash").join(&batch_id);
+        let mut entries = Vec::new();
         for item in &removed {
-            delete_image_files(&root, item)?;
+            if let Err(e) = delete_image_files(&root, &batch_dir, item, &mut entries) {
+                if !entries.is_empty() {
+                    let _ = write_trash_manifest(&batch_dir, &batch_id, &entries);
+                }
+                return Err(e);
+            }
+        }
+        if !entries.is_empty() {
+            write_trash_manifest(&batch_dir, &batch_id, &entries)?;
+            trashed_count = entries.len();
+            trash_batch_id = Some(batch_id);
         }
     }
 
@@ -826,7 +1182,7 @@ fn delete_dataset_images_inner(dataset: &mut UnifiedDataset, image_ids: &[u64], 
     }
     dataset.info.class_distribution = class_distribution;
 
-    Ok(())
+    Ok((removed_ids, trash_batch_id, trashed_count))
 }
 
 #[command]
@@ -846,6 +1202,132 @@ pub async fn delete_dataset_images(image_ids: Vec<u64>, delete_files: bool) -> R
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[command]
+pub async fn delete_dataset_images_recoverable(
+    image_ids: Vec<u64>,
+    delete_files: bool,
+) -> Result<DeleteImagesResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut guard = LAST_DATASET.lock();
+        let ds = guard
+            .as_mut()
+            .ok_or_else(|| "No active dataset loaded in memory".to_string())?;
+        let (removed_ids, trash_batch_id, trashed_count) =
+            delete_dataset_images_inner(ds, &image_ids, delete_files)?;
+        Ok(DeleteImagesResponse {
+            removed_ids,
+            trash_batch_id,
+            trashed_count,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn restore_deleted_images_inner(root: &Path, batch_id: &str) -> Result<UnifiedDataset, String> {
+    use crate::workspace::safe_path::is_within;
+
+    if !is_valid_batch_id(batch_id) {
+        return Err(crate::errors::coded("invalid_parameter", "Invalid trash batch id"));
+    }
+    if root.as_os_str().is_empty() || !root.is_dir() {
+        return Err(crate::errors::coded("path_not_found", "Dataset root directory does not exist"));
+    }
+
+    let trash_dir = root.join(".dm-trash");
+    let batch_dir = trash_dir.join(batch_id);
+    if !is_within(root, &batch_dir) || !batch_dir.is_dir() {
+        return Err(crate::errors::coded(
+            "path_not_found",
+            format!("Trash batch not found: {}", batch_id),
+        ));
+    }
+
+    let manifest_path = batch_dir.join("manifest.json");
+    let manifest_raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| crate::errors::from_io(e, "Failed to read trash manifest"))?;
+    let manifest: TrashManifest = serde_json::from_str(&manifest_raw)
+        .map_err(|e| crate::errors::coded("invalid_parameter", format!("Invalid trash manifest: {}", e)))?;
+    if manifest.batch_id != batch_id {
+        return Err(crate::errors::coded("invalid_parameter", "Trash manifest batch id mismatch"));
+    }
+
+    for entry in &manifest.entries {
+        let trashed_rel = Path::new(&entry.trashed_name);
+        let mut comps = trashed_rel.components();
+        let single_normal = matches!(comps.next(), Some(std::path::Component::Normal(_)))
+            && comps.next().is_none()
+            && !entry.trashed_name.contains(['/', '\\']);
+        if !single_normal {
+            return Err(crate::errors::coded(
+                "invalid_parameter",
+                format!("Invalid trashed file name: {}", entry.trashed_name),
+            ));
+        }
+
+        let src = batch_dir.join(trashed_rel);
+        if !is_within(&batch_dir, &src) {
+            return Err(crate::errors::coded(
+                "permission_denied",
+                format!("Unsafe trashed path: {}", entry.trashed_name),
+            ));
+        }
+
+        let rel_path = Path::new(&entry.original_rel);
+        if entry.original_rel.is_empty() || has_trash_path_component(rel_path) {
+            return Err(crate::errors::coded(
+                "invalid_parameter",
+                format!("Invalid restore destination: {}", entry.original_rel),
+            ));
+        }
+        let dest = root.join(rel_path);
+        if !is_within(root, &dest) {
+            return Err(crate::errors::coded(
+                "permission_denied",
+                format!("Restore destination escapes dataset root: {}", entry.original_rel),
+            ));
+        }
+
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            return Err(crate::errors::coded(
+                "already_exists",
+                format!("Restore destination already exists: {}", dest.display()),
+            ));
+        }
+
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| crate::errors::from_io(e, "Failed to create restore directory"))?;
+        }
+        move_file_safe(&src, &dest)?;
+    }
+
+    std::fs::remove_dir_all(&batch_dir)
+        .map_err(|e| crate::errors::from_io(e, "Failed to remove trash batch directory"))?;
+    let _ = std::fs::remove_dir(&trash_dir);
+
+    workspace::scanner::scan_workspace(root, None)
+        .map_err(|e| map_anyhow_error(e, "scan_workspace", "scan_failed"))
+}
+
+#[command]
+pub async fn restore_deleted_images(batch_id: String) -> Result<UnifiedDataset, String> {
+    tokio::task::spawn_blocking(move || {
+        let root = {
+            let guard = LAST_DATASET.lock();
+            let ds = guard
+                .as_ref()
+                .ok_or_else(|| crate::errors::coded("no_active_dataset", "No active dataset loaded in memory"))?;
+            PathBuf::from(ds.info.path.trim())
+        };
+        let updated = restore_deleted_images_inner(&root, &batch_id)?;
+        *LAST_DATASET.lock() = Some(updated.clone());
+        Ok(updated)
+    })
+    .await
+    .map_err(|e| crate::errors::coded("io_error", e))?
 }
 
 pub(crate) fn recalculate_dataset_stats(dataset: &mut UnifiedDataset) {
@@ -1293,6 +1775,344 @@ pub async fn analyze_dataset_quality(
         .map_err(|e| e.to_string())
 }
 
+struct SampleBox {
+    class_id: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    color: [u8; 3],
+}
+
+fn fill_rect(img: &mut image::RgbImage, x: u32, y: u32, w: u32, h: u32, color: [u8; 3]) {
+    let (iw, ih) = img.dimensions();
+    let x1 = x.saturating_add(w).min(iw);
+    let y1 = y.saturating_add(h).min(ih);
+    for py in y.min(ih)..y1 {
+        for px in x.min(iw)..x1 {
+            img.put_pixel(px, py, image::Rgb(color));
+        }
+    }
+}
+
+fn draw_sample_scene(
+    w: u32,
+    h: u32,
+    sky: [u8; 3],
+    ground: [u8; 3],
+    horizon: u32,
+    blocks: &[(u32, u32, u32, u32, [u8; 3])],
+    boxes: &[SampleBox],
+    brightness_offset: i16,
+) -> image::RgbImage {
+    let mut img = image::RgbImage::new(w, h);
+    fill_rect(&mut img, 0, 0, w, horizon, sky);
+    fill_rect(&mut img, 0, horizon, w, h.saturating_sub(horizon), ground);
+    for &(bx, by, bw, bh, bc) in blocks {
+        fill_rect(&mut img, bx, by, bw, bh, bc);
+    }
+    for stripe in (0..w).step_by(36) {
+        fill_rect(&mut img, stripe, horizon.saturating_add(28), 18, 6, [235, 235, 220]);
+    }
+    for b in boxes {
+        fill_rect(&mut img, b.x, b.y, b.w, b.h, b.color);
+        if b.w > 12 && b.h > 12 {
+            let accent = match b.class_id {
+                0 => [215, 235, 250],
+                1 => [40, 45, 55],
+                _ => [255, 210, 40],
+            };
+            fill_rect(&mut img, b.x + 4, b.y + 4, b.w - 8, (b.h / 3).max(4), accent);
+        }
+    }
+    if brightness_offset != 0 {
+        for p in img.pixels_mut() {
+            for c in &mut p.0 {
+                *c = (*c as i16 + brightness_offset).clamp(0, 255) as u8;
+            }
+        }
+    }
+    img
+}
+
+fn format_sample_yolo_labels(boxes: &[SampleBox], img_w: u32, img_h: u32) -> String {
+    let fw = img_w as f64;
+    let fh = img_h as f64;
+    let mut out = String::new();
+    for b in boxes {
+        let cx = (b.x as f64 + b.w as f64 / 2.0) / fw;
+        let cy = (b.y as f64 + b.h as f64 / 2.0) / fh;
+        let nw = b.w as f64 / fw;
+        let nh = b.h as f64 / fh;
+        out.push_str(&format!("{} {:.6} {:.6} {:.6} {:.6}\n", b.class_id, cx, cy, nw, nh));
+    }
+    out
+}
+
+fn generate_sample_yolo_dataset(root: &Path) -> Result<(), String> {
+    const W: u32 = 320;
+    const H: u32 = 240;
+
+    for sub in ["images", "labels", ".dm-trash"] {
+        let p = root.join(sub);
+        if p.exists() {
+            std::fs::remove_dir_all(&p)
+                .map_err(|e| crate::errors::from_io(e, "Failed to reset sample dataset directory"))?;
+        }
+    }
+    for sub in ["images/train", "images/val", "labels/train", "labels/val"] {
+        std::fs::create_dir_all(root.join(sub))
+            .map_err(|e| crate::errors::from_io(e, "Failed to create sample dataset directory"))?;
+    }
+
+    std::fs::write(root.join("classes.txt"), "car\nperson\ntraffic_light\n")
+        .map_err(|e| crate::errors::from_io(e, "Failed to write classes.txt"))?;
+    std::fs::write(
+        root.join("data.yaml"),
+        "train: images/train\nval: images/val\nnc: 3\nnames:\n  0: car\n  1: person\n  2: traffic_light\n",
+    )
+    .map_err(|e| crate::errors::from_io(e, "Failed to write data.yaml"))?;
+
+    let base_train_01_boxes = vec![
+        SampleBox { class_id: 0, x: 30, y: 142, w: 96, h: 48, color: [220, 48, 48] },
+        SampleBox { class_id: 1, x: 168, y: 118, w: 28, h: 72, color: [48, 130, 230] },
+        SampleBox { class_id: 2, x: 256, y: 40, w: 24, h: 66, color: [35, 35, 40] },
+    ];
+    let base_train_01_blocks = [
+        (0u32, 48u32, 62u32, 82u32, [35u8, 48u8, 72u8]),
+        (78, 30, 56, 100, [215, 222, 232]),
+        (196, 56, 94, 74, [52, 64, 86]),
+    ];
+
+    let train_scenes: Vec<(&str, image::RgbImage, String)> = vec![
+        (
+            "train_01",
+            draw_sample_scene(
+                W,
+                H,
+                [122, 186, 240],
+                [68, 72, 78],
+                130,
+                &base_train_01_blocks,
+                &base_train_01_boxes,
+                0,
+            ),
+            format_sample_yolo_labels(&base_train_01_boxes, W, H),
+        ),
+        {
+            let boxes = vec![
+                SampleBox { class_id: 0, x: 18, y: 148, w: 88, h: 44, color: [240, 150, 32] },
+                SampleBox { class_id: 0, x: 188, y: 138, w: 102, h: 50, color: [42, 185, 118] },
+            ];
+            let blocks = [
+                (140u32, 24u32, 110u32, 92u32, [40u8, 30u8, 60u8]),
+                (14, 72, 80, 44, [242, 214, 178]),
+            ];
+            (
+                "train_02",
+                draw_sample_scene(W, H, [248, 172, 128], [58, 54, 62], 116, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 1, x: 96, y: 122, w: 30, h: 74, color: [240, 210, 62] },
+                SampleBox { class_id: 2, x: 24, y: 34, w: 26, h: 68, color: [28, 28, 34] },
+            ];
+            let blocks = [
+                (180u32, 40u32, 140u32, 102u32, [225u8, 228u8, 238u8]),
+                (64, 58, 44, 84, [26, 32, 54]),
+            ];
+            (
+                "train_03",
+                draw_sample_scene(W, H, [42, 52, 96], [84, 86, 94], 142, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 1, x: 46, y: 102, w: 28, h: 68, color: [204, 74, 148] },
+                SampleBox { class_id: 1, x: 112, y: 106, w: 26, h: 64, color: [72, 198, 212] },
+                SampleBox { class_id: 0, x: 196, y: 132, w: 96, h: 46, color: [240, 240, 244] },
+            ];
+            let blocks = [
+                (0u32, 0u32, 150u32, 108u32, [48u8, 128u8, 66u8]),
+                (210, 42, 110, 66, [34, 42, 48]),
+            ];
+            (
+                "train_04",
+                draw_sample_scene(W, H, [176, 188, 198], [92, 102, 84], 108, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 0, x: 120, y: 150, w: 110, h: 48, color: [230, 88, 36] },
+                SampleBox { class_id: 2, x: 274, y: 46, w: 24, h: 64, color: [55, 58, 66] },
+            ];
+            let blocks = [
+                (0u32, 18u32, 104u32, 122u32, [242u8, 224u8, 132u8]),
+                (144, 62, 74, 78, [22, 24, 34]),
+            ];
+            (
+                "train_05",
+                draw_sample_scene(W, H, [18, 26, 52], [44, 42, 48], 140, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 0, x: 54, y: 138, w: 88, h: 44, color: [36, 98, 214] },
+                SampleBox { class_id: 1, x: 224, y: 114, w: 26, h: 68, color: [235, 62, 92] },
+            ];
+            let blocks = [
+                (0u32, 54u32, 320u32, 32u32, [244u8, 246u8, 248u8]),
+                (86, 20, 42, 102, [26, 62, 98]),
+                (238, 18, 52, 104, [26, 62, 98]),
+            ];
+            (
+                "train_06",
+                draw_sample_scene(W, H, [82, 204, 228], [108, 114, 122], 122, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 2, x: 64, y: 26, w: 22, h: 62, color: [38, 42, 48] },
+                SampleBox { class_id: 2, x: 214, y: 30, w: 22, h: 62, color: [38, 42, 48] },
+                SampleBox { class_id: 0, x: 96, y: 152, w: 120, h: 52, color: [152, 68, 212] },
+            ];
+            let blocks = [
+                (0u32, 16u32, 54u32, 120u32, [34u8, 28u8, 24u8]),
+                (252, 12, 68, 124, [34, 28, 24]),
+                (112, 44, 86, 92, [252, 240, 200]),
+            ];
+            (
+                "train_07",
+                draw_sample_scene(W, H, [246, 198, 92], [58, 52, 48], 136, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        (
+            "train_08",
+            draw_sample_scene(
+                W,
+                H,
+                [122, 186, 240],
+                [68, 72, 78],
+                130,
+                &base_train_01_blocks,
+                &base_train_01_boxes,
+                2,
+            ),
+            format_sample_yolo_labels(&base_train_01_boxes, W, H),
+        ),
+        {
+            let mut blurry = image::RgbImage::new(W, H);
+            for y in 0..H {
+                for x in 0..W {
+                    let v = 126u8.saturating_add(((x + y) / 96) as u8);
+                    blurry.put_pixel(x, y, image::Rgb([v, v.saturating_add(1), v.saturating_add(2)]));
+                }
+            }
+            let boxes = vec![SampleBox {
+                class_id: 0,
+                x: 80,
+                y: 90,
+                w: 110,
+                h: 60,
+                color: [128, 129, 130],
+            }];
+            (
+                "train_09",
+                blurry,
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+    ];
+
+    let val_scenes: Vec<(&str, image::RgbImage, String)> = vec![
+        {
+            let boxes = vec![
+                SampleBox { class_id: 0, x: 40, y: 146, w: 94, h: 46, color: [24, 168, 148] },
+                SampleBox { class_id: 1, x: 204, y: 120, w: 28, h: 72, color: [238, 102, 54] },
+            ];
+            let blocks = [
+                (0u32, 0u32, 120u32, 128u32, [240u8, 248u8, 246u8]),
+                (176, 34, 144, 94, [24, 62, 68]),
+            ];
+            (
+                "val_01",
+                draw_sample_scene(W, H, [98, 212, 206], [76, 82, 86], 128, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let boxes = vec![
+                SampleBox { class_id: 0, x: 158, y: 142, w: 108, h: 52, color: [248, 224, 58] },
+                SampleBox { class_id: 2, x: 42, y: 38, w: 24, h: 66, color: [30, 26, 34] },
+            ];
+            let blocks = [
+                (94u32, 52u32, 72u32, 74u32, [42u8, 24u8, 52u8]),
+                (238, 26, 82, 100, [248, 210, 232]),
+            ];
+            (
+                "val_02",
+                draw_sample_scene(W, H, [156, 88, 162], [48, 46, 54], 126, &blocks, &boxes, 0),
+                format_sample_yolo_labels(&boxes, W, H),
+            )
+        },
+        {
+            let blocks = [
+                (0u32, 16u32, 96u32, 108u32, [42u8, 146u8, 72u8]),
+                (128, 36, 92, 88, [238, 232, 212]),
+                (242, 12, 78, 112, [34, 56, 98]),
+            ];
+            (
+                "val_03",
+                draw_sample_scene(W, H, [136, 198, 244], [86, 102, 76], 124, &blocks, &[], 0),
+                String::new(),
+            )
+        },
+    ];
+
+    for (name, img, labels) in train_scenes {
+        img.save_with_format(
+            root.join("images/train").join(format!("{}.jpg", name)),
+            image::ImageFormat::Jpeg,
+        )
+        .map_err(|e| crate::errors::coded("io_error", format!("Failed to save {}.jpg: {}", name, e)))?;
+        std::fs::write(root.join("labels/train").join(format!("{}.txt", name)), labels)
+            .map_err(|e| crate::errors::from_io(e, "Failed to write sample label"))?;
+    }
+
+    for (name, img, labels) in val_scenes {
+        img.save_with_format(
+            root.join("images/val").join(format!("{}.jpg", name)),
+            image::ImageFormat::Jpeg,
+        )
+        .map_err(|e| crate::errors::coded("io_error", format!("Failed to save {}.jpg: {}", name, e)))?;
+        std::fs::write(root.join("labels/val").join(format!("{}.txt", name)), labels)
+            .map_err(|e| crate::errors::from_io(e, "Failed to write sample label"))?;
+    }
+
+    Ok(())
+}
+
+#[command]
+pub async fn create_sample_dataset(app: tauri::AppHandle) -> Result<String, String> {
+    let target = app
+        .path()
+        .app_cache_dir()
+        .map(|d| d.join("sample-yolo-dataset"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("dataset-manager-sample-yolo"));
+    let target_clone = target.clone();
+    tokio::task::spawn_blocking(move || generate_sample_yolo_dataset(&target_clone))
+        .await
+        .map_err(|e| crate::errors::coded("io_error", e))??;
+    Ok(target.to_string_lossy().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1647,7 +2467,7 @@ mod tests {
 
         assert!(secret_exists, "non-image file must never be deleted");
         assert!(outside_lbl_exists, "labels outside the dataset root must not be deleted");
-        assert!(!outside_img_exists, "the image itself is still removed");
+        assert!(outside_img_exists, "images outside the dataset root must not be deleted");
         assert!(unrelated_exists, "COCO datasets have no per-image .txt sidecars");
         assert!(!coco_img_exists);
         assert!(dataset.images.is_empty());
@@ -1695,6 +2515,39 @@ mod tests {
         assert_eq!(clamp_thumbnail_size(None), 256);
         assert_eq!(clamp_thumbnail_size(Some(0)), 1);
         assert_eq!(clamp_thumbnail_size(Some(u32::MAX)), MAX_THUMBNAIL_SIZE);
+    }
+
+    #[test]
+    fn thumbnail_cache_stats_and_clear_work_on_temp_dir() {
+        let cache_dir =
+            std::env::temp_dir().join(format!("dm_thumb_cache_test_{}", uuid::Uuid::new_v4()));
+        let missing_stats = thumbnail_cache_stats_in_dir(&cache_dir);
+        assert_eq!(missing_stats.bytes, 0);
+        assert_eq!(missing_stats.file_count, 0);
+        assert_eq!(clear_thumbnail_cache_in_dir(&cache_dir).unwrap(), 0);
+        assert!(!cache_dir.exists());
+
+        let nested = cache_dir.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file_a = cache_dir.join("a.jpg");
+        let file_b = nested.join("b.jpg");
+        std::fs::write(&file_a, b"abc").unwrap();
+        std::fs::write(&file_b, b"12345").unwrap();
+
+        let before = thumbnail_cache_stats_in_dir(&cache_dir);
+        let freed = clear_thumbnail_cache_in_dir(&cache_dir).unwrap();
+        let after = thumbnail_cache_stats_in_dir(&cache_dir);
+        let a_exists = file_a.exists();
+        let b_exists = file_b.exists();
+        let _ = std::fs::remove_dir_all(&cache_dir);
+
+        assert_eq!(before.bytes, 8);
+        assert_eq!(before.file_count, 2);
+        assert_eq!(freed, 8);
+        assert_eq!(after.bytes, 0);
+        assert_eq!(after.file_count, 0);
+        assert!(!a_exists);
+        assert!(!b_exists);
     }
 
     #[test]
@@ -1883,7 +2736,9 @@ mod tests {
             source_format: DetectedFormat::YOLO { classes_file: None },
             source_path: img.to_string_lossy().to_string(),
         };
-        delete_image_files(&root, &item).unwrap();
+        let batch_dir = root.join(".dm-trash").join("test_batch");
+        let mut entries = Vec::new();
+        delete_image_files(&root, &batch_dir, &item, &mut entries).unwrap();
         let img_gone = !img.exists();
         let lbl_gone = !lbl.exists();
         let _ = std::fs::remove_dir_all(&root);
@@ -2238,5 +3093,151 @@ mod tests {
         assert_eq!(misses_3, 1);
         let blurry_3: Vec<u64> = report_3.blurry_items.iter().map(|b| b.image_id).collect();
         assert_eq!(blurry_3, vec![12, 13]);
+    }
+
+    #[test]
+    fn recoverable_delete_moves_to_dm_trash_and_restores_yolo_image_and_label() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("dm_trash_restore_{}", uuid::Uuid::new_v4()));
+        let images_dir = temp_dir.join("images");
+        let labels_dir = temp_dir.join("labels");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        std::fs::create_dir_all(&labels_dir).unwrap();
+
+        let img_a = images_dir.join("a.jpg");
+        let lbl_a = labels_dir.join("a.txt");
+        let img_b = images_dir.join("b.jpg");
+        let lbl_b = labels_dir.join("b.txt");
+        image::RgbImage::from_pixel(32, 32, image::Rgb([120, 140, 160]))
+            .save(&img_a)
+            .unwrap();
+        image::RgbImage::from_pixel(32, 32, image::Rgb([60, 80, 100]))
+            .save(&img_b)
+            .unwrap();
+        let lbl_a_content = "0 0.5 0.5 0.2 0.2\n";
+        std::fs::write(&lbl_a, lbl_a_content).unwrap();
+        std::fs::write(&lbl_b, "1 0.5 0.5 0.3 0.3\n").unwrap();
+        std::fs::write(temp_dir.join("data.yaml"), "names: [cat, dog]\n").unwrap();
+
+        let scanned = workspace::scanner::scan_workspace(&temp_dir, None).unwrap();
+        assert_eq!(scanned.images.len(), 2);
+        let id_a = scanned
+            .images
+            .iter()
+            .find(|i| i.file_name == "a.jpg")
+            .unwrap()
+            .id;
+
+        *LAST_DATASET.lock() = Some(scanned);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let del_resp = rt
+            .block_on(delete_dataset_images_recoverable(vec![id_a], true))
+            .unwrap();
+
+        let batch_id = del_resp.trash_batch_id.expect("expected trash_batch_id");
+        assert_eq!(del_resp.trashed_count, 2);
+        assert_eq!(del_resp.removed_ids, vec![id_a]);
+        {
+            let guard = LAST_DATASET.lock();
+            let ds = guard.as_ref().unwrap();
+            assert_eq!(ds.images.len(), 1);
+            assert_eq!(ds.images[0].file_name, "b.jpg");
+        }
+        assert!(!img_a.exists());
+        assert!(!lbl_a.exists());
+        assert!(img_b.exists());
+        assert!(lbl_b.exists());
+
+        let batch_dir = temp_dir.join(".dm-trash").join(&batch_id);
+        let manifest_path = batch_dir.join("manifest.json");
+        assert!(manifest_path.is_file());
+        let manifest: TrashManifest =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert_eq!(manifest.batch_id, batch_id);
+        assert_eq!(manifest.entries.len(), 2);
+        for entry in &manifest.entries {
+            assert!(batch_dir.join(&entry.trashed_name).is_file());
+        }
+
+        let rescanned_while_trashed = workspace::scanner::scan_workspace(&temp_dir, None).unwrap();
+        assert_eq!(rescanned_while_trashed.images.len(), 1);
+        assert_eq!(rescanned_while_trashed.images[0].file_name, "b.jpg");
+
+        assert!(rt.block_on(restore_deleted_images(String::new())).is_err());
+        assert!(rt.block_on(restore_deleted_images("../evil".to_string())).is_err());
+
+        let restored = rt.block_on(restore_deleted_images(batch_id.clone())).unwrap();
+        let restored_in_memory = LAST_DATASET.lock().clone();
+        *LAST_DATASET.lock() = None;
+
+        let img_a_restored = img_a.is_file();
+        let lbl_a_restored = lbl_a.is_file();
+        let lbl_a_read = std::fs::read_to_string(&lbl_a).ok();
+        let batch_exists = batch_dir.exists();
+        let trash_exists = temp_dir.join(".dm-trash").exists();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(img_a_restored);
+        assert!(lbl_a_restored);
+        assert_eq!(lbl_a_read.as_deref(), Some(lbl_a_content));
+        assert!(!batch_exists);
+        assert!(!trash_exists);
+        assert_eq!(restored.images.len(), 2);
+        assert_eq!(restored.info.total_images, 2);
+        assert_eq!(restored.info.total_annotations, 2);
+        assert!(restored
+            .images
+            .iter()
+            .any(|img| img.file_name == "a.jpg" && img.annotations.len() == 1));
+        assert_eq!(restored_in_memory.map(|d| d.images.len()), Some(2));
+    }
+
+    #[test]
+    fn generate_sample_yolo_dataset_creates_valid_yolo_structure() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("dm_sample_yolo_{}", uuid::Uuid::new_v4()));
+        generate_sample_yolo_dataset(&temp_dir).unwrap();
+
+        let scanned = workspace::scanner::scan_workspace(&temp_dir, None).unwrap();
+        let classes_txt = std::fs::read_to_string(temp_dir.join("classes.txt")).unwrap();
+        let data_yaml = std::fs::read_to_string(temp_dir.join("data.yaml")).unwrap();
+        let val_03_lbl = std::fs::read_to_string(temp_dir.join("labels/val/val_03.txt")).unwrap();
+        let health = compute_dataset_health(&scanned);
+        let quality = analyze_dataset_quality_inner(
+            &scanned,
+            &QualityAnalysisConfig {
+                hamming_threshold: 6,
+                blur_threshold: 60.0,
+            },
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert_eq!(scanned.images.len(), 12);
+        assert_eq!(scanned.categories.len(), 3);
+        let names: Vec<&str> = scanned.categories.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["car", "person", "traffic_light"]);
+        assert!(classes_txt.contains("car") && classes_txt.contains("traffic_light"));
+        assert!(data_yaml.contains("train: images/train") && data_yaml.contains("val: images/val"));
+        assert!(val_03_lbl.is_empty());
+        assert_eq!(health.empty_images, 1);
+        let train_01_id = scanned
+            .images
+            .iter()
+            .find(|i| i.file_name == "train_01.jpg")
+            .unwrap()
+            .id;
+        let train_08_id = scanned
+            .images
+            .iter()
+            .find(|i| i.file_name == "train_08.jpg")
+            .unwrap()
+            .id;
+        assert!(quality.near_duplicate_clusters.iter().any(|c| {
+            let mut ids = c.duplicate_image_ids.clone();
+            ids.push(c.keep_image_id);
+            ids.contains(&train_01_id) && ids.contains(&train_08_id)
+        }));
+        assert!(quality.blurry_items.iter().any(|b| b.file_name == "train_09.jpg"));
     }
 }

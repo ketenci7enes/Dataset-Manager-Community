@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileArchive, Folder, FolderOpen, Images } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { FileArchive, Folder, FolderOpen, Images, Loader2, Sparkles } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useShellHeader } from '../hooks/useShellHeader';
 import { useI18n } from '../i18n';
+import ErrorBanner from '../components/ErrorBanner';
 
 const SUPPORTED_FORMATS = [
   'YOLO (Det/Seg/OBB/Pose)',
@@ -17,9 +20,24 @@ const SUPPORTED_FORMATS = [
 
 export default function Home() {
   const { workspaces, setCurrentWorkspace } = useWorkspace();
-  const { openDatasetFolder, openDatasetFile } = useShellHeader();
+  const { openDatasetFolder, openDatasetFile, openDatasetPath } = useShellHeader();
   const { t } = useI18n();
   const navigate = useNavigate();
+  const [creatingSample, setCreatingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<unknown>(null);
+
+  const handleTrySample = async () => {
+    setCreatingSample(true);
+    setSampleError(null);
+    try {
+      const samplePath = await invoke<string>('create_sample_dataset');
+      await openDatasetPath(samplePath);
+    } catch (err) {
+      setSampleError(err);
+    } finally {
+      setCreatingSample(false);
+    }
+  };
 
   return (
     <div className="h-full w-full flex items-center justify-center p-6 overflow-auto">
@@ -49,7 +67,21 @@ export default function Home() {
                   <FileArchive size={14} strokeWidth={1.75} />
                   <span>{t('ws.openFile')}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={handleTrySample}
+                  disabled={creatingSample}
+                  className="btn-secondary"
+                >
+                  {creatingSample ? (
+                    <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
+                  ) : (
+                    <Sparkles size={14} strokeWidth={1.75} />
+                  )}
+                  <span>{creatingSample ? t('home.creatingSample') : t('home.trySample')}</span>
+                </button>
               </div>
+              {sampleError !== null && <ErrorBanner error={sampleError} className="mt-3" />}
             </div>
 
             <div className="mt-4 pt-3 border-t border-[var(--border)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">

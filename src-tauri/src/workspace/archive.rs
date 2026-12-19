@@ -195,6 +195,9 @@ pub fn zip_directory(src_dir: &Path, zip_path: &Path) -> Result<()> {
 
     let mut buffer = Vec::new();
     for entry in WalkDir::new(src_dir).into_iter().filter_map(|e| e.ok()) {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow!("Operation cancelled"));
+        }
         let path = entry.path();
         if path == src_dir || path == zip_path {
             continue;

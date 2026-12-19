@@ -20,6 +20,7 @@ pub(crate) fn is_generated_dir(path: &Path) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == "exports"
         || lower == ".dm_extracted"
+        || lower == ".dm-trash"
         || lower == ".hf_images"
         || lower == ".tfrecord_images"
         || lower == "__macosx"
@@ -65,6 +66,7 @@ fn dir_has_extension(dir: &Path, exts: &[&str]) -> bool {
     }
     WalkDir::new(dir)
         .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_type().is_dir() || !is_skipped_dir(e.path()))
         .filter_map(|e| e.ok())
         .any(|e| {
             e.path()

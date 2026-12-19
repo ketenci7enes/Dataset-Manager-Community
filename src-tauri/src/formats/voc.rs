@@ -93,7 +93,18 @@ pub fn parse_voc_dataset(root: &Path, annotations_dir: &str, _emit_progress: boo
     let mut images = Vec::new();
     let mut annotation_id = 0u64;
 
-    for entry in WalkDir::new(&annotations_path).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(&annotations_path)
+        .into_iter()
+        .filter_entry(|e| {
+            !e.path().components().any(|c| {
+                c.as_os_str()
+                    .to_str()
+                    .map(|s| s.eq_ignore_ascii_case(".dm-trash"))
+                    .unwrap_or(false)
+            })
+        })
+        .filter_map(|e| e.ok())
+    {
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("xml") {
             continue;
@@ -164,12 +175,25 @@ pub fn parse_voc_dataset(root: &Path, annotations_dir: &str, _emit_progress: boo
 }
 
 pub fn write_voc_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result<()> {
+    write_voc_dataset_with_progress(dataset, output_dir, None)
+}
+
+pub fn write_voc_dataset_with_progress(
+    dataset: &UnifiedDataset,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<()> {
     let images_dir = output_dir.join("JPEGImages");
     let annotations_dir = output_dir.join("Annotations");
     fs::create_dir_all(&images_dir)?;
     fs::create_dir_all(&annotations_dir)?;
 
-    for image in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+
         let dst_name = unique_voc_name(&images_dir, &image.file_name);
         let dst_path = images_dir.join(&dst_name);
         let src_path = Path::new(&image.source_path);
@@ -217,6 +241,10 @@ pub fn write_voc_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result<
             .unwrap_or_else(|| image.id.to_string())
             + ".xml";
         fs::write(annotations_dir.join(xml_name), xml_content)?;
+
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing VOC dataset"));
+        }
     }
 
     Ok(())

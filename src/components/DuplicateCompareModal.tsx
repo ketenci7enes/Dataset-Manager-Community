@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import Dialog from './Dialog';
 import {
   NearDuplicateCluster,
   UnifiedAnnotation,
@@ -252,6 +253,7 @@ export default function DuplicateCompareModal({
   // Deleting is permanent (image + label files), so both the button and the
   // Delete key only open a confirmation; Enter confirms, Escape cancels.
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (clusters.length === 0) {
@@ -350,12 +352,19 @@ export default function DuplicateCompareModal({
       }
 
       if (confirmDelete) {
+        if (e.key === 'Tab' || e.key === 'Escape') {
+          return;
+        }
+        if (
+          !deleting &&
+          (e.key === 'Enter' || e.key === ' ') &&
+          target instanceof HTMLButtonElement
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
-        if (deleting) return;
-        if (e.key === 'Escape') {
-          setConfirmDelete(false);
-        } else if (e.key === 'Enter') {
+        if (!deleting && e.key === 'Enter') {
           void handleDeleteCurrentCopy();
         }
         return;
@@ -376,16 +385,12 @@ export default function DuplicateCompareModal({
           setDeleteError(null);
           setConfirmDelete(true);
         }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
       }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [confirmDelete, deleting, handleDeleteCurrentCopy, handleNextCopy, handlePrevCopy, onClose]);
+  }, [confirmDelete, deleting, handleDeleteCurrentCopy, handleNextCopy, handlePrevCopy]);
 
   if (!cluster) {
     return null;
@@ -400,16 +405,13 @@ export default function DuplicateCompareModal({
     (currentCopyId != null ? `#${currentCopyId}` : '');
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('dash.quality.compareTitle')}
-    >
-      <div
-        className="w-[95vw] max-w-[1440px] h-[90vh] flex flex-col bg-[var(--surface)] border border-[var(--border)] rounded-[6px] overflow-hidden shadow-lg"
-        onClick={(e) => e.stopPropagation()}
+    <>
+      <Dialog
+        onClose={onClose}
+        ariaLabel={t('dash.quality.compareTitle')}
+        closeOnEscape={!confirmDelete}
+        overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
+        panelClassName="w-[95vw] max-w-[1440px] h-[90vh] flex flex-col bg-[var(--surface)] border border-[var(--border)] rounded-[6px] overflow-hidden shadow-lg"
       >
         <div className="px-3.5 py-2 border-b border-[var(--border)] flex items-center justify-between gap-3 flex-wrap shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -471,7 +473,7 @@ export default function DuplicateCompareModal({
               type="button"
               onClick={onClose}
               className="icon-btn"
-              aria-label={t('exp.close')}
+              aria-label={t('common.close')}
             >
               <X size={15} strokeWidth={1.75} />
             </button>
@@ -612,7 +614,7 @@ export default function DuplicateCompareModal({
                   type="button"
                   onClick={() => setDeleteError(null)}
                   className="icon-btn h-[20px] w-[20px] shrink-0"
-                  aria-label={t('exp.close')}
+                  aria-label={t('common.close')}
                 >
                   <X size={12} strokeWidth={1.75} />
                 </button>
@@ -664,50 +666,48 @@ export default function DuplicateCompareModal({
         <div className="border-t border-[var(--border)] px-3.5 py-1.5 bg-[var(--surface)] text-[11px] text-[var(--text-muted)] font-mono shrink-0">
           {t('dash.quality.navHint')}
         </div>
-      </div>
+      </Dialog>
 
       {confirmDelete && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
-          onClick={() => {
+        <Dialog
+          role="alertdialog"
+          onClose={() => {
             if (!deleting) setConfirmDelete(false);
           }}
+          ariaLabel={t('exp.deleteConfirmTitle')}
+          initialFocusRef={cancelBtnRef}
+          closeOnOverlayClick={!deleting}
+          closeOnEscape={!deleting}
+          overlayClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+          panelClassName="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] max-w-md w-full p-5 shadow-md"
         >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-label={t('exp.deleteConfirmTitle')}
-            className="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] max-w-md w-full p-5 shadow-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-[14px] font-semibold text-[var(--text)]">
-              {t('exp.deleteConfirmTitle')}
-            </h3>
-            <p className="mt-2 text-[12.5px] text-[var(--text-secondary)] break-words">
-              {t('exp.deleteConfirmDesc', { name: copyName })}
-            </p>
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                disabled={deleting}
-                className="btn-secondary"
-              >
-                {t('exp.cancel')}
-              </button>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => void handleDeleteCurrentCopy()}
-                disabled={deleting}
-                className="btn-danger"
-              >
-                {deleting ? t('exp.deleting') : t('exp.confirmDelete')}
-              </button>
-            </div>
+          <h3 className="text-[14px] font-semibold text-[var(--text)]">
+            {t('exp.deleteConfirmTitle')}
+          </h3>
+          <p className="mt-2 text-[12.5px] text-[var(--text-secondary)] break-words">
+            {t('exp.deleteConfirmDesc', { name: copyName })}
+          </p>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              onClick={() => setConfirmDelete(false)}
+              disabled={deleting}
+              className="btn-secondary"
+            >
+              {t('exp.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDeleteCurrentCopy()}
+              disabled={deleting}
+              className="btn-danger"
+            >
+              {deleting ? t('exp.deleting') : t('exp.confirmDelete')}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
-    </div>
+    </>
   );
 }

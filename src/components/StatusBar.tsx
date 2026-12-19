@@ -88,7 +88,7 @@ export default function StatusBar() {
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="hover:text-[var(--text)] transition-colors inline-flex items-center"
               >
                 <ChevronDown size={13} strokeWidth={1.75} />
@@ -103,7 +103,7 @@ export default function StatusBar() {
                   : entry.level === 'error'
                     ? 'text-[var(--danger)]'
                     : entry.level === 'warn'
-                      ? 'text-amber-600 dark:text-amber-400'
+                      ? 'text-[var(--warning)]'
                       : 'text-[var(--text-secondary)]';
               return (
                 <div key={entry.id} className="flex items-start gap-2">
@@ -134,7 +134,7 @@ export default function StatusBar() {
               {dataset?.info.task_type && (
                 <>
                   <span className="text-[var(--text-muted)]">·</span>
-                  <span className="text-[var(--accent)]">
+                  <span className="text-[var(--accent-text-soft)]">
                     {dataset.info.task_type}
                     {dataset.info.kpt_shape ? ` (${dataset.info.kpt_shape[0]} kpts)` : ''}
                   </span>
@@ -154,7 +154,14 @@ export default function StatusBar() {
 
         <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
           {activeOp ? (
-            <>
+            <div
+              className="flex items-center gap-2.5"
+              role="progressbar"
+              aria-label={activeOp.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={activeOp.progress !== undefined ? Math.round(activeOp.progress) : undefined}
+            >
               <Loader2 size={12} className="animate-spin text-[var(--accent)]" />
               <span>{activeOp.label}</span>
               {activeOp.progress != null && (
@@ -183,16 +190,27 @@ export default function StatusBar() {
                   {t('status.cancel')}
                 </button>
               )}
-            </>
+            </div>
           ) : datasetLoading ? (
-            <>
+            <div
+              className="flex items-center gap-2.5"
+              role="progressbar"
+              aria-label={t('status.scanning')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={
+                progress && progress.total > 0
+                  ? Math.round((progress.current / progress.total) * 100)
+                  : undefined
+              }
+            >
               <Loader2 size={12} className="animate-spin text-[var(--accent)]" />
               <span>
                 {progress && progress.total > 0
                   ? `${progress.current.toLocaleString()} / ${progress.total.toLocaleString()} · ${t('status.scanning')}`
                   : t('status.scanning')}
               </span>
-            </>
+            </div>
           ) : currentWorkspace && dataset ? (
             <span>
               {stats.totalImages.toLocaleString()} {t('status.imagesShort')} ·{' '}
@@ -207,6 +225,8 @@ export default function StatusBar() {
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
             title={t('status.logs')}
+            aria-label={`${t('status.logs')} (${logs.length})`}
+            aria-expanded={drawerOpen}
             className="hover:text-[var(--text)] flex items-center gap-1 transition-colors"
           >
             <Terminal size={12} strokeWidth={1.75} />

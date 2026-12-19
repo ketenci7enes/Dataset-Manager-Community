@@ -403,6 +403,14 @@ fn generate_color(index: usize) -> String {
 }
 
 pub fn export_label_studio(dataset: UnifiedDataset, config: crate::types::LSExportConfig) -> Result<String> {
+    export_label_studio_with_progress(dataset, config, None)
+}
+
+pub fn export_label_studio_with_progress(
+    dataset: UnifiedDataset,
+    config: crate::types::LSExportConfig,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<String> {
     use chrono::Utc;
     use std::fs;
     use uuid::Uuid;
@@ -430,7 +438,12 @@ pub fn export_label_studio(dataset: UnifiedDataset, config: crate::types::LSExpo
 
     let mut tasks = Vec::new();
 
-    for image in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+
         let image_ref = if config.image_source == "filename" {
             image.file_name.clone()
         } else {
@@ -559,6 +572,10 @@ pub fn export_label_studio(dataset: UnifiedDataset, config: crate::types::LSExpo
         }
 
         tasks.push(task);
+
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing Label Studio dataset"));
+        }
     }
 
     fs::write(&output_file, serde_json::to_string_pretty(&tasks)?)?;

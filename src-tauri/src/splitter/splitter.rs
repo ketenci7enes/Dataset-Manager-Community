@@ -1,5 +1,5 @@
 use crate::formats::unified::{format_ultralytics_yaml, infer_kpt_shape, infer_task_type, UnifiedDataset, UnifiedImage, UnifiedAnnotation, Category, DatasetInfo};
-use crate::converter::pipeline::convert_dataset;
+use crate::converter::pipeline::convert_dataset_with_progress;
 use crate::types::{SplitConfig, SplitRatios, DetectedFormat, SplitInfo, SplitClassDist};
 use anyhow::{Context, Result};
 use rand::{Rng, SeedableRng};
@@ -17,9 +17,20 @@ pub struct SplitResult {
 }
 
 pub fn split_dataset(dataset: UnifiedDataset, config: SplitConfig) -> Result<SplitResult> {
+    split_dataset_with_progress(dataset, config, None)
+}
+
+pub fn split_dataset_with_progress(
+    dataset: UnifiedDataset,
+    config: SplitConfig,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<SplitResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow::anyhow!("Operation cancelled"));
+    }
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     let output_dir = Path::new(&dataset.info.path).join(format!("splits_{}", timestamp));
-    split_dataset_to_dir(dataset, config, &output_dir)
+    split_dataset_to_dir_with_progress(dataset, config, &output_dir, on_progress)
 }
 
 pub fn split_dataset_to_dir(
@@ -27,17 +38,37 @@ pub fn split_dataset_to_dir(
     config: SplitConfig,
     output_dir: &Path,
 ) -> Result<SplitResult> {
+    split_dataset_to_dir_with_progress(dataset, config, output_dir, None)
+}
+
+pub fn split_dataset_to_dir_with_progress(
+    dataset: UnifiedDataset,
+    config: SplitConfig,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<SplitResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow::anyhow!("Operation cancelled"));
+    }
     validate_split_ratios(&config.ratios)?;
     if dataset.images.is_empty() {
         return Err(anyhow::anyhow!("Dataset contains no images to split"));
     }
     fs::create_dir_all(output_dir)?;
 
+    let n = dataset.images.len();
+    let sig_weight = if config.similarity_aware { n } else { 0 };
+    let grand_total = sig_weight + n.saturating_mul(config.output_formats.len());
+    if let Some(cb) = on_progress {
+        cb(0, grand_total, Some("Splitting dataset"));
+    }
+
     let mut rng = StdRng::seed_from_u64(config.seed);
 
     let (train_images, val_images, test_images, preserved_clusters, leakage_prevented) =
         if config.similarity_aware {
-            let (train, val, test, clusters) = similarity_aware_split(&dataset, &config, &mut rng)?;
+            let (train, val, test, clusters) =
+                similarity_aware_split(&dataset, &config, &mut rng, on_progress, grand_total)?;
             (train, val, test, clusters, true)
         } else {
             let (train, val, test) = match config.strategy.as_str() {
@@ -53,8 +84,12 @@ pub fn split_dataset_to_dir(
     let val_dataset = create_split_dataset(&dataset, &val_images, "val");
     let test_dataset = create_split_dataset(&dataset, &test_images, "test");
 
+    let mut offset = sig_weight;
     // Export in each requested format
     for format in &config.output_formats {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
         let split_output = output_dir.join(format_dir_name(format));
         fs::create_dir_all(&split_output)?;
 
@@ -64,9 +99,29 @@ pub fn split_dataset_to_dir(
             output_dir: None,
             export_zip: None,
         };
-        convert_dataset(train_dataset.clone(), format.clone(), split_output.join("train").to_string_lossy().to_string(), convert_options.clone())?;
-        convert_dataset(val_dataset.clone(), format.clone(), split_output.join("val").to_string_lossy().to_string(), convert_options.clone())?;
-        convert_dataset(test_dataset.clone(), format.clone(), split_output.join("test").to_string_lossy().to_string(), convert_options)?;
+        for (sub_name, sub_dataset) in [
+            ("train", &train_dataset),
+            ("val", &val_dataset),
+            ("test", &test_dataset),
+        ] {
+            let sub_len = sub_dataset.images.len();
+            let sub_offset = offset;
+            let sub_cb = |cur: usize, _sub_total: usize, msg: Option<&str>| {
+                if let Some(cb) = on_progress {
+                    cb((sub_offset + cur).min(grand_total), grand_total, msg);
+                }
+            };
+            let sub_progress: Option<crate::jobs::ProgressCallback<'_>> =
+                on_progress.map(|_| &sub_cb as crate::jobs::ProgressCallback<'_>);
+            convert_dataset_with_progress(
+                sub_dataset.clone(),
+                format.clone(),
+                split_output.join(sub_name).to_string_lossy().to_string(),
+                convert_options.clone(),
+                sub_progress,
+            )?;
+            offset += sub_len;
+        }
         if matches!(format, DetectedFormat::YOLO { .. }) {
             let class_names: Vec<String> = dataset.categories.iter().map(|c| c.name.clone()).collect();
             let task_type = infer_task_type(&dataset.images);
@@ -108,6 +163,10 @@ pub fn split_dataset_to_dir(
         }
     }
 
+    if let Some(cb) = on_progress {
+        cb(grand_total, grand_total, Some("Split complete"));
+    }
+
     Ok(SplitResult {
         output_path: output_dir.to_string_lossy().to_string(),
         affected_files: dataset.images.len(),
@@ -134,8 +193,11 @@ fn similarity_aware_split(
     dataset: &UnifiedDataset,
     config: &SplitConfig,
     rng: &mut StdRng,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+    grand_total: usize,
 ) -> Result<(Vec<usize>, Vec<usize>, Vec<usize>, usize)> {
     use rayon::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread::available_parallelism;
 
     if dataset.images.is_empty() {
@@ -146,23 +208,32 @@ fn similarity_aware_split(
     let num_threads = available_parallelism()
         .map(|n| (n.get() / 2).clamp(2, 4))
         .unwrap_or(2);
+    let sig_done = AtomicUsize::new(0);
     let compute_sigs = || {
         dataset
             .images
             .par_iter()
             .map(|img| {
+                if crate::jobs::is_job_cancelled() {
+                    return Err(anyhow::anyhow!("Operation cancelled"));
+                }
                 let path = crate::quality::clean_source_path(&img.source_path);
-                crate::quality::compute_visual_signature(&path).unwrap_or_default()
+                let sig = crate::quality::compute_visual_signature(&path).unwrap_or_default();
+                let done = sig_done.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(cb) = on_progress {
+                    cb(done, grand_total, Some("Analyzing similarity"));
+                }
+                Ok(sig)
             })
-            .collect::<Vec<_>>()
+            .collect::<Result<Vec<_>>>()
     };
     let sigs: Vec<crate::quality::VisualSignature> = match rayon::ThreadPoolBuilder::new()
         .num_threads(num_threads)
         .thread_name(|idx| format!("split-sig-worker-{idx}"))
         .build()
     {
-        Ok(pool) => pool.install(compute_sigs),
-        Err(_) => compute_sigs(),
+        Ok(pool) => pool.install(compute_sigs)?,
+        Err(_) => compute_sigs()?,
     };
 
     let max_hamming = config.similarity_hamming.unwrap_or(6);
@@ -238,6 +309,9 @@ fn similarity_aware_split(
     let mut split_indices = [Vec::new(), Vec::new(), Vec::new()];
 
     for (gi, group) in groups.into_iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
         let mut best_split = active_splits[0];
         let mut best_score = f64::NEG_INFINITY;
 

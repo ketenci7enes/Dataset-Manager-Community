@@ -13,14 +13,15 @@
   --border-strong: rgba(0, 0, 0, 0.16);
   --text: #181a1f;
   --text-secondary: #4e5460;
-  --text-muted: #848b99;
+  --text-muted: #5f6674;
   --accent: #e8833a;
   --accent-hover: #d9732a;
   --accent-fg: #121315;
   --accent-soft: rgba(232, 131, 58, 0.12);
   --accent-soft-border: rgba(232, 131, 58, 0.30);
-  --accent-text-soft: #c25e18;
-  --warning: #c8871e;
+  --accent-text-soft: #a84c0f;
+  --warning: #9a6209;
+  --focus-ring: #b85312;
   --warning-bg: rgba(217, 155, 56, 0.10);
   --warning-border: rgba(217, 155, 56, 0.32);
   --danger: #dc3e3e;
@@ -29,8 +30,8 @@
   --success: #2ea066;
   --success-soft: rgba(46, 160, 102, 0.10);
   --success-text-soft: #1d7a4c;
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
   --font-ui: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --rgb-bg: 246 247 248;
@@ -52,13 +53,14 @@
   --border-strong: rgba(255, 255, 255, 0.14);
   --text: #e6e7e9;
   --text-secondary: #a1a6b0;
-  --text-muted: #6c727f;
+  --text-muted: #8d94a3;
   --accent: #e8833a;
   --accent-hover: #f0904a;
   --accent-fg: #121315;
   --accent-soft: rgba(232, 131, 58, 0.12);
   --accent-soft-border: rgba(232, 131, 58, 0.28);
   --accent-text-soft: #f0904a;
+  --focus-ring: #f59e56;
   --warning: #d99b38;
   --warning-bg: rgba(217, 155, 56, 0.09);
   --warning-border: rgba(217, 155, 56, 0.28);
@@ -97,8 +99,8 @@ body,
   width: 100%;
   margin: 0;
   overflow: hidden;
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
@@ -108,14 +110,41 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+:lang(hi),
+:lang(zh) {
+  line-height: 1.6;
+}
+
+:lang(hi) .uppercase,
+:lang(zh) .uppercase {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 td,
 code,
 pre,
 input,
 textarea,
 .selectable,
-.file-path {
+.file-path,
+.result-fail,
+.result-ok,
+[role="alert"],
+[role="status"] {
   user-select: text;
+}
+
+@layer base {
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 ::selection {
@@ -145,20 +174,20 @@ input[type="range"] {
 @layer components {
   .card,
   .panel {
-    @apply bg-[var(--surface)] border border-[var(--border)] rounded-[6px];
+    @apply bg-[var(--surface)] border border-[var(--border)] rounded-[8px] shadow-sm;
   }
 
   .card-head,
   .panel-head {
-    @apply px-3.5 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-3;
+    @apply px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3;
   }
 
   .input {
-    @apply h-[30px] px-2.5 bg-[var(--bg-subtle)] text-[var(--text)] placeholder:text-[var(--text-muted)] border border-[var(--border)] rounded-[4px] text-[13px] transition-colors focus:outline-none focus:border-[var(--accent)];
+    @apply h-[32px] px-2.5 bg-[var(--bg-subtle)] text-[var(--text)] placeholder:text-[var(--text-muted)] border border-[var(--border)] rounded-[6px] text-[13px] transition-colors focus:outline-none focus:border-[var(--accent)];
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 h-[30px] px-3 text-[12.5px] font-medium rounded-[4px] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:bg-[var(--surface)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border)] disabled:opacity-60 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-1.5 h-[32px] px-3 text-[12.5px] font-medium rounded-[6px] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg)] disabled:bg-[var(--surface)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border)] disabled:opacity-60 disabled:pointer-events-none;
   }
 
   .btn-primary {
@@ -179,7 +208,7 @@ input[type="range"] {
   }
 
   .icon-btn {
-    @apply inline-flex items-center justify-center h-[28px] w-[28px] rounded-[4px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)];
+    @apply inline-flex items-center justify-center h-[28px] w-[28px] rounded-[4px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg)];
   }
 
   .icon-btn-active {
@@ -195,7 +224,7 @@ input[type="range"] {
   }
 
   .nav-item {
-    @apply px-2.5 py-1.5 rounded-[4px] text-[12.5px] font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)];
+    @apply px-2.5 py-1.5 rounded-[4px] text-[12.5px] font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg)];
   }
 
   .result-ok {
@@ -204,5 +233,67 @@ input[type="range"] {
 
   .result-fail {
     @apply px-3 py-2 border-l-2 rounded-[4px] text-[12.5px] bg-[var(--danger-soft)] border-[var(--danger)] text-[var(--danger-text-soft)];
+  }
+
+  .progress-bar-track {
+    @apply relative overflow-hidden rounded-full h-[8px] bg-[var(--surface-active)] border border-[var(--border)];
+  }
+
+  .progress-bar-fill {
+    @apply h-full rounded-full transition-[width] duration-200 ease-out;
+    background-color: var(--accent);
+    background-image: linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.22) 25%,
+      transparent 25%,
+      transparent 50%,
+      rgba(255, 255, 255, 0.22) 50%,
+      rgba(255, 255, 255, 0.22) 75%,
+      transparent 75%,
+      transparent
+    );
+    background-size: 20px 20px;
+    animation: dm-progress-stripes 0.85s linear infinite;
+  }
+
+  .progress-bar-indeterminate {
+    @apply h-full w-2/5 rounded-full bg-[var(--accent)];
+    animation: dm-progress-indeterminate 1.3s ease-in-out infinite;
+  }
+}
+
+@keyframes dm-progress-stripes {
+  from {
+    background-position: 20px 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes dm-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin {
+    animation: none !important;
+  }
+
+  .progress-bar-fill,
+  .progress-bar-indeterminate {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }

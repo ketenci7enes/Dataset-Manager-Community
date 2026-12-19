@@ -258,3 +258,14 @@ export interface QualityAnalysisReport {
   blurryItems: BlurryImageItem[];
   elapsedMs: number;
 }
+
+export interface DeleteImagesResponse {
+  removedIds: number[];
+  trashBatchId: string | null;
+  trashedCount: number;
+}
+
+export interface ThumbnailCacheStats {
+  bytes: number;
+  fileCount: number;
+}

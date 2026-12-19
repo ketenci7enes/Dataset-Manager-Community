@@ -1,3 +1,7 @@
+export type UiScale = 90 | 100 | 110 | 125;
+
+export const UI_SCALES: readonly UiScale[] = [90, 100, 110, 125];
+
 export interface AppSettings {
   defaultExportDir: string;
   lsFromName: string;
@@ -5,6 +9,7 @@ export interface AppSettings {
   organizerTemplate: string;
   organizerClassFolders: boolean;
   augmentSeed: number;
+  uiScale: UiScale;
 }
 
 const SETTINGS_KEY = 'dataset-manager-settings';
@@ -16,7 +21,12 @@ const DEFAULTS: AppSettings = {
   organizerTemplate: '{class}_{index:06d}{ext}',
   organizerClassFolders: true,
   augmentSeed: 42,
+  uiScale: 100,
 };
+
+export function applyUiScale(scale: UiScale): void {
+  (document.documentElement.style as CSSStyleDeclaration & { zoom?: string }).zoom = `${scale}%`;
+}
 
 export function readAppSettings(): AppSettings {
   try {
@@ -38,6 +48,10 @@ export function readAppSettings(): AppSettings {
         typeof parsed.augmentSeed === 'number' && Number.isFinite(parsed.augmentSeed) && parsed.augmentSeed >= 0
           ? parsed.augmentSeed
           : DEFAULTS.augmentSeed,
+      uiScale:
+        parsed.uiScale === 90 || parsed.uiScale === 100 || parsed.uiScale === 110 || parsed.uiScale === 125
+          ? parsed.uiScale
+          : DEFAULTS.uiScale,
     };
   } catch {
     return { ...DEFAULTS };

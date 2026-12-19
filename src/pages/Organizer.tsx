@@ -14,6 +14,8 @@ import { computeNames, fileStem, renderTemplate, splitExtension } from '../utils
 import { useI18n } from '../i18n';
 import { OperationResult, UnifiedImage } from '../types/dataset';
 import { readAppSettings } from '../utils/appSettings';
+import ErrorBanner from '../components/ErrorBanner';
+import { OutputResultActions } from '../components/OutputResultActions';
 
 const PRESETS = [
   { nameKey: 'org.preset.classIndex', template: '{class}_{index:06d}{ext}' },
@@ -139,6 +141,7 @@ export default function Organizer() {
     setResult(null);
     startOperation(dryRun ? t('org.previewChanges') : t('org.applyChanges'), {
       totalFiles: dataset.info.total_images,
+      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
     });
     try {
       const res = await invoke<OperationResult>('organize_files', {
@@ -468,12 +471,22 @@ export default function Organizer() {
       </div>
 
       {result && (
-        <div className={`font-mono text-[12px] break-words ${result.success ? 'result-ok' : 'result-fail'}`}>
-          <div>{result.message}</div>
-          {result.outputPath && (
-            <div className="mt-1 text-[11.5px] break-all">{result.outputPath}</div>
+        <>
+          {result.success ? (
+            <div
+              role="status"
+              className="font-mono text-[12px] break-words space-y-2 result-ok"
+            >
+              <div>{result.message}</div>
+              {result.outputPath && (
+                <div className="text-[11.5px] break-all selectable">{result.outputPath}</div>
+              )}
+              <OutputResultActions outputPath={result.outputPath} />
+            </div>
+          ) : (
+            <ErrorBanner error={result.message} />
           )}
-        </div>
+        </>
       )}
     </div>
   );

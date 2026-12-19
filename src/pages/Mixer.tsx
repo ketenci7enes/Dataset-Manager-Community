@@ -7,6 +7,8 @@ import { useWorkspace } from '../hooks/useWorkspace';
 import { useOperationStatus } from '../hooks/useOperationStatus';
 import { useI18n } from '../i18n';
 import { DetectedFormat, MixSource, OperationResult } from '../types/dataset';
+import { OutputResultActions } from '../components/OutputResultActions';
+import ErrorBanner from '../components/ErrorBanner';
 
 type MixStrategy = 'Concatenate' | 'Stratified' | 'Balanced';
 
@@ -99,7 +101,9 @@ export default function Mixer() {
     if (sources.length < 2) return;
     setMixing(true);
     setResult(null);
-    startOperation(t('mix.mixing'));
+    startOperation(t('mix.mixing'), {
+      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+    });
     try {
       const res = await invoke<OperationResult>('mix_datasets', {
         sources,
@@ -413,14 +417,16 @@ export default function Mixer() {
         </div>
       </div>
 
-      {result && (
-        <div className={`font-mono text-[12px] break-words ${result.success ? 'result-ok' : 'result-fail'}`}>
+      {result && result.success && (
+        <div role="status" className="font-mono text-[12px] break-words space-y-2 result-ok">
           <div>{result.message}</div>
           {result.outputPath && (
-            <div className="mt-1 text-[11.5px] break-all">{result.outputPath}</div>
+            <div className="text-[11.5px] break-all selectable">{result.outputPath}</div>
           )}
+          <OutputResultActions outputPath={result.outputPath} />
         </div>
       )}
+      {result && !result.success && <ErrorBanner error={result.message} />}
     </div>
   );
 }

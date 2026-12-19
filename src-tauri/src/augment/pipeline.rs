@@ -128,6 +128,18 @@ pub fn run_augmentation(
     pipeline: AugmentPipeline,
     output_dir: String,
 ) -> Result<AugmentResult> {
+    run_augmentation_with_progress(dataset, pipeline, output_dir, None)
+}
+
+pub fn run_augmentation_with_progress(
+    dataset: UnifiedDataset,
+    pipeline: AugmentPipeline,
+    output_dir: String,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<AugmentResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow!("Operation cancelled"));
+    }
     validate_augment_pipeline(&pipeline)?;
     if dataset.images.is_empty() {
         return Err(anyhow!("Dataset contains no images to augment"));
@@ -153,12 +165,23 @@ pub fn run_augmentation(
         None => StdRng::from_entropy(),
     };
 
+    let total = dataset.images.len();
+    if let Some(cb) = on_progress {
+        cb(0, total, Some("Starting augmentation"));
+    }
+
     let mut augmented_count = 0;
 
-    for image in &dataset.images {
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow!("Operation cancelled"));
+        }
         let clean_path = image.source_path.strip_prefix("file://").unwrap_or(&image.source_path);
         let src_path = Path::new(clean_path);
         if !src_path.exists() {
+            if let Some(cb) = on_progress {
+                cb(idx + 1, total, Some("Augmenting images"));
+            }
             continue;
         }
 
@@ -166,6 +189,9 @@ pub fn run_augmentation(
         let mut transformed_anns = image.annotations.clone();
 
         for op in &pipeline.operations {
+            if crate::jobs::is_job_cancelled() {
+                return Err(anyhow!("Operation cancelled"));
+            }
             if rng.gen::<f32>() < op.probability {
                 img = apply_augment_op(img, &mut transformed_anns, op, &mut rng)?;
             }
@@ -189,6 +215,9 @@ pub fn run_augmentation(
         fs::write(&new_label_path, label_content)?;
 
         augmented_count += 1;
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Augmenting images"));
+        }
     }
 
     if !dataset.categories.is_empty() {
@@ -203,6 +232,10 @@ pub fn run_augmentation(
         if classes_src.exists() {
             fs::copy(classes_src, output_path.join("classes.txt"))?;
         }
+    }
+
+    if let Some(cb) = on_progress {
+        cb(total, total, Some("Augmentation complete"));
     }
 
     Ok(AugmentResult {

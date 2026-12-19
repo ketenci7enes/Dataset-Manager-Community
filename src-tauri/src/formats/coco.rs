@@ -285,6 +285,14 @@ struct CocoCategoryOut {
 }
 
 pub fn write_coco_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result<()> {
+    write_coco_dataset_with_progress(dataset, output_dir, None)
+}
+
+pub fn write_coco_dataset_with_progress(
+    dataset: &UnifiedDataset,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<()> {
     let images_dir = output_dir.join("images");
     let annotations_dir = output_dir.join("annotations");
     fs::create_dir_all(&images_dir)?;
@@ -294,7 +302,12 @@ pub fn write_coco_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result
     let mut coco_annotations = Vec::new();
     let mut annotation_id = 1u64;
 
-    for image in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+
         let dst_name = unique_coco_name(&images_dir, &image.file_name);
         let clean_src = image.source_path.strip_prefix("file://").unwrap_or(&image.source_path);
         let src_path = Path::new(clean_src);
@@ -345,6 +358,10 @@ pub fn write_coco_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result
                 iscrowd: if ann.iscrowd { 1 } else { 0 },
             });
             annotation_id += 1;
+        }
+
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing COCO dataset"));
         }
     }
 

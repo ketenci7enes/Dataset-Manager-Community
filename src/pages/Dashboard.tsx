@@ -9,6 +9,7 @@ import {
   ArrowUpDown,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Download,
@@ -28,19 +29,24 @@ import ContextMenu, { ContextMenuItem } from '../components/ContextMenu';
 import BBoxAnalyticsPanel from '../components/BBoxAnalyticsPanel';
 import BlurryReviewModal from '../components/BlurryReviewModal';
 import DuplicateCompareModal from '../components/DuplicateCompareModal';
+import ErrorBanner from '../components/ErrorBanner';
+import WorkflowGuideBanner from '../components/WorkflowGuideBanner';
 import { useI18n } from '../i18n';
 import { readAppSettings } from '../utils/appSettings';
 import {
   DatasetHealthReport,
+  DeleteImagesResponse,
   HealthIssueImage,
   QualityAnalysisReport,
-  UnifiedDataset,
 } from '../types/dataset';
 
 type HealthCategory = 'missing' | 'empty' | 'oob' | 'degenerate' | 'duplicates';
 type CleanTarget = 'duplicates' | 'blurry';
 type SortKey = 'name' | 'annotations' | 'images' | 'pct';
 type SortDir = 'asc' | 'desc';
+
+const CLASS_DISTRIBUTION_CAP = 100;
+const QUALITY_PAGE_SIZE = 50;
 
 interface ClassRow {
   id: number;
@@ -206,6 +212,7 @@ export default function Dashboard() {
     scanWorkspace,
     stats,
     setDataset,
+    removeImages,
     healthReport: health,
     setHealthReport: setHealth,
     qualityReport,
@@ -215,7 +222,7 @@ export default function Dashboard() {
     qualityTab,
     setQualityTab,
   } = useDataset();
-  const { startOperation, finishOperation, pushLog } = useOperationStatus();
+  const { startOperation, finishOperation, pushLog, showUndoTrash } = useOperationStatus();
   const { t } = useI18n();
 
   const [exporting, setExporting] = useState(false);
@@ -229,9 +236,12 @@ export default function Dashboard() {
   const [qualityNotice, setQualityNotice] = useState<{ success: boolean; message: string } | null>(null);
   const [compareTarget, setCompareTarget] = useState<{ clusterIdx: number; copyIdx: number } | null>(null);
   const [blurryReviewIdx, setBlurryReviewIdx] = useState<number | null>(null);
+  const [dupPage, setDupPage] = useState(0);
+  const [blurryPage, setBlurryPage] = useState(0);
 
   const [hideEmpty, setHideEmpty] = useState(true);
   const [showEmptyExpanded, setShowEmptyExpanded] = useState(false);
+  const [showAllClasses, setShowAllClasses] = useState(false);
   const [classSearch, setClassSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('annotations');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
@@ -247,8 +257,11 @@ export default function Dashboard() {
       setQualityNotice(null);
       setCompareTarget(null);
       setBlurryReviewIdx(null);
+      setDupPage(0);
+      setBlurryPage(0);
       setContextMenu(null);
       setShowEmptyExpanded(false);
+      setShowAllClasses(false);
       scanWorkspace(currentWorkspace.path, { emitProgress: true });
     }
   }, [currentWorkspace, dataset, scanWorkspace]);
@@ -328,6 +341,8 @@ export default function Dashboard() {
     setAnalyzingQuality(true);
     setConfirmCleanTarget(null);
     setQualityNotice(null);
+    setDupPage(0);
+    setBlurryPage(0);
     startOperation(t('dash.quality.running'));
     try {
       const report = await invoke<QualityAnalysisReport>('analyze_dataset_quality', {
@@ -391,12 +406,15 @@ export default function Dashboard() {
     setQualityNotice(null);
     startOperation(t('dash.quality.running'));
     try {
-      const updated = await invoke<UnifiedDataset>('delete_dataset_images', {
+      const res = await invoke<DeleteImagesResponse>('delete_dataset_images_recoverable', {
         imageIds,
         deleteFiles: true,
       });
-      setDataset(updated);
-      const msg = t('dash.quality.cleaned', { count: imageIds.length });
+      removeImages(res.removedIds);
+      if (res.trashBatchId) {
+        showUndoTrash(res.trashBatchId, res.trashedCount || res.removedIds.length || imageIds.length);
+      }
+      const msg = t('dash.quality.cleaned', { count: res.removedIds.length || imageIds.length });
       setConfirmCleanTarget(null);
       setQualityNotice({ success: true, message: msg });
       finishOperation(msg, 'success');
@@ -407,19 +425,23 @@ export default function Dashboard() {
     } finally {
       setCleaningQuality(false);
     }
-  }, [blurryIds, confirmCleanTarget, duplicateIds, finishOperation, setDataset, startOperation, t]);
+  }, [blurryIds, confirmCleanTarget, duplicateIds, finishOperation, removeImages, showUndoTrash, startOperation, t]);
 
   const handleDeleteDuplicateCopy = useCallback(
     async (imageId: number) => {
       setQualityNotice(null);
       startOperation(t('dash.quality.running'));
       try {
-        const updated = await invoke<UnifiedDataset>('delete_dataset_images', {
-          imageIds: [imageId],
+        const imageIds = [imageId];
+        const res = await invoke<DeleteImagesResponse>('delete_dataset_images_recoverable', {
+          imageIds,
           deleteFiles: true,
         });
-        setDataset(updated);
-        const msg = t('dash.quality.cleaned', { count: 1 });
+        removeImages(res.removedIds);
+        if (res.trashBatchId) {
+          showUndoTrash(res.trashBatchId, res.trashedCount || res.removedIds.length || imageIds.length);
+        }
+        const msg = t('dash.quality.cleaned', { count: res.removedIds.length || 1 });
         setQualityNotice({ success: true, message: msg });
         finishOperation(msg, 'success');
       } catch (err) {
@@ -429,7 +451,7 @@ export default function Dashboard() {
         throw err;
       }
     },
-    [finishOperation, setDataset, startOperation, t]
+    [finishOperation, removeImages, showUndoTrash, startOperation, t]
   );
 
   const handleOpenInExplorerFromModal = useCallback(
@@ -655,7 +677,12 @@ export default function Dashboard() {
         <div className="panel py-14 px-6 text-center">
           <AlertTriangle size={24} strokeWidth={1.75} className="mx-auto text-[var(--danger)]" />
           <h2 className="mt-3 text-[15px] font-semibold text-[var(--danger)]">{t('dash.error')}</h2>
-          <p className="mt-1.5 text-[12.5px] font-mono text-[var(--text-secondary)] break-all">{error}</p>
+          <ErrorBanner
+            error={error}
+            className="mt-4 max-w-xl mx-auto"
+            onRetry={() => currentWorkspace && scanWorkspace(currentWorkspace.path, { emitProgress: true })}
+            retryLabel={t('ws.rescan')}
+          />
         </div>
       </div>
     );
@@ -733,6 +760,60 @@ export default function Dashboard() {
     hasSearchQuery || !hideEmpty ? sortedFilteredRows : activeRows;
 
   const showCollapsibleEmpty = !hasSearchQuery && hideEmpty && emptyRows.length > 0;
+
+  const hasMoreClasses = visibleRows.length > CLASS_DISTRIBUTION_CAP;
+  const displayedRows =
+    showAllClasses || !hasMoreClasses
+      ? visibleRows
+      : visibleRows.slice(0, CLASS_DISTRIBUTION_CAP);
+
+  const totalDupClusters = qualityReport?.nearDuplicateClusters.length ?? 0;
+  const dupTotalPages = Math.max(1, Math.ceil(totalDupClusters / QUALITY_PAGE_SIZE));
+  const safeDupPage = Math.min(dupPage, dupTotalPages - 1);
+  const dupStart = safeDupPage * QUALITY_PAGE_SIZE;
+  const pagedDupClusters = qualityReport
+    ? qualityReport.nearDuplicateClusters.slice(dupStart, dupStart + QUALITY_PAGE_SIZE)
+    : [];
+
+  const blurryTotalPages = Math.max(1, Math.ceil(sortedBlurryItems.length / QUALITY_PAGE_SIZE));
+  const safeBlurryPage = Math.min(blurryPage, blurryTotalPages - 1);
+  const blurStart = safeBlurryPage * QUALITY_PAGE_SIZE;
+  const pagedBlurryItems = sortedBlurryItems.slice(blurStart, blurStart + QUALITY_PAGE_SIZE);
+
+  const renderQualityPager = (
+    page: number,
+    totalPages: number,
+    onChange: (next: number) => void
+  ) => {
+    if (totalPages <= 1) return null;
+    return (
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+        <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
+          {`${page + 1} / ${totalPages}`}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChange(Math.max(0, page - 1))}
+            disabled={page === 0}
+            className="btn-secondary h-[24px] px-2 text-[11px]"
+          >
+            <ChevronLeft size={12.5} strokeWidth={1.75} />
+            <span>{t('exp.previous')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(Math.min(totalPages - 1, page + 1))}
+            disabled={page >= totalPages - 1}
+            className="btn-secondary h-[24px] px-2 text-[11px]"
+          >
+            <span>{t('exp.next')}</span>
+            <ChevronRight size={12.5} strokeWidth={1.75} />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const contextMenuItems: ContextMenuItem[] = contextMenu
     ? [
@@ -817,6 +898,13 @@ export default function Dashboard() {
           </button>
         </div>
       )}
+
+      <WorkflowGuideBanner
+        hasHealthReport={Boolean(health)}
+        hasQualityReport={Boolean(qualityReport)}
+        onRunHealth={handleCheckHealth}
+        onRunQuality={handleAnalyzeQuality}
+      />
 
       <div className="panel grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
         <div className="px-4 py-3">
@@ -1249,82 +1337,94 @@ export default function Dashboard() {
                     {t('dash.quality.noDuplicates')}
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-72 overflow-auto pr-0.5">
-                    {qualityReport.nearDuplicateClusters.map((cluster, clusterIdx) => (
-                      <div
-                        key={cluster.clusterId}
-                        className="p-2.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
-                            className="inline-flex items-center gap-2 min-w-0 text-left hover:underline"
-                            title={cluster.keepFileName}
+                  <div className="space-y-2">
+                    <div className="space-y-2 max-h-72 overflow-auto pr-0.5">
+                      {pagedDupClusters.map((cluster, localIdx) => {
+                        const clusterIdx = dupStart + localIdx;
+                        return (
+                          <div
+                            key={cluster.clusterId}
+                            className="p-2.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2"
                           >
-                            <span className="px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 shrink-0">
-                              {t('dash.quality.keepLabel')}
-                            </span>
-                            <span className="font-mono text-[12px] text-[var(--text)] truncate">
-                              {cluster.keepFileName}
-                            </span>
-                          </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="chip font-mono tabular-nums">
-                              {`${cluster.avgSimilarityPct.toFixed(0)}%`}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
-                              className="btn-secondary h-[24px] px-2 text-[11px]"
-                            >
-                              {t('dash.quality.compareBtn')}
-                            </button>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                          {cluster.duplicateImageIds.map((dupId, dIdx) => {
-                            const dupName = cluster.duplicateFileNames[dIdx] ?? `#${dupId}`;
-                            return (
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
                               <button
-                                key={`${cluster.clusterId}-${dupId}`}
                                 type="button"
-                                onClick={() => setCompareTarget({ clusterIdx, copyIdx: dIdx })}
-                                className="px-2 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] flex items-center gap-2 text-left transition-colors min-w-0"
-                                title={dupName}
+                                onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
+                                className="inline-flex items-center gap-2 min-w-0 text-left hover:underline"
+                                title={cluster.keepFileName}
                               >
-                                <span className="px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text-soft)] shrink-0">
-                                  {t('dash.quality.dropLabel')}
+                                <span className="px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 shrink-0">
+                                  {t('dash.quality.keepLabel')}
                                 </span>
-                                <span className="font-mono text-[11.5px] text-[var(--text-secondary)] truncate">
-                                  {dupName}
+                                <span className="font-mono text-[12px] text-[var(--text)] truncate">
+                                  {cluster.keepFileName}
                                 </span>
                               </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="chip font-mono tabular-nums">
+                                  {`${cluster.avgSimilarityPct.toFixed(0)}%`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setCompareTarget({ clusterIdx, copyIdx: 0 })}
+                                  className="btn-secondary h-[24px] px-2 text-[11px]"
+                                >
+                                  {t('dash.quality.compareBtn')}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                              {cluster.duplicateImageIds.map((dupId, dIdx) => {
+                                const dupName = cluster.duplicateFileNames[dIdx] ?? `#${dupId}`;
+                                return (
+                                  <button
+                                    key={`${cluster.clusterId}-${dupId}`}
+                                    type="button"
+                                    onClick={() => setCompareTarget({ clusterIdx, copyIdx: dIdx })}
+                                    className="px-2 py-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] flex items-center gap-2 text-left transition-colors min-w-0"
+                                    title={dupName}
+                                  >
+                                    <span className="px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium bg-[var(--danger-soft)] text-[var(--danger-text-soft)] shrink-0">
+                                      {t('dash.quality.dropLabel')}
+                                    </span>
+                                    <span className="font-mono text-[11.5px] text-[var(--text-secondary)] truncate">
+                                      {dupName}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {renderQualityPager(safeDupPage, dupTotalPages, setDupPage)}
                   </div>
                 )
               ) : sortedBlurryItems.length === 0 ? (
                 <p className="text-[12px] text-[var(--text-muted)]">{t('dash.quality.noBlurry')}</p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-72 overflow-auto pr-0.5">
-                  {sortedBlurryItems.map((item, idx) => (
-                    <button
-                      key={item.imageId}
-                      type="button"
-                      onClick={() => setBlurryReviewIdx(idx)}
-                      className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
-                      title={item.fileName}
-                    >
-                      <span className="text-[var(--text)] truncate">{item.fileName}</span>
-                      <span className="chip shrink-0 tabular-nums">
-                        {`${t('dash.quality.sharpnessScore')}: ${item.sharpnessScore.toFixed(1)}`}
-                      </span>
-                    </button>
-                  ))}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-72 overflow-auto pr-0.5">
+                    {pagedBlurryItems.map((item, localIdx) => {
+                      const idx = blurStart + localIdx;
+                      return (
+                        <button
+                          key={item.imageId}
+                          type="button"
+                          onClick={() => setBlurryReviewIdx(idx)}
+                          className="px-2.5 py-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] hover:border-[var(--accent)] flex items-center justify-between gap-2 text-left font-mono text-[12px] transition-colors min-w-0"
+                          title={item.fileName}
+                        >
+                          <span className="text-[var(--text)] truncate">{item.fileName}</span>
+                          <span className="chip shrink-0 tabular-nums">
+                            {`${t('dash.quality.sharpnessScore')}: ${item.sharpnessScore.toFixed(1)}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {renderQualityPager(safeBlurryPage, blurryTotalPages, setBlurryPage)}
                 </div>
               )}
             </div>
@@ -1419,7 +1519,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((row) => renderClassRow(row, row.annotations === 0))}
+                  {displayedRows.map((row) => renderClassRow(row, row.annotations === 0))}
                   {showCollapsibleEmpty &&
                     showEmptyExpanded &&
                     emptyRows.map((row) => renderClassRow(row, true))}
@@ -1431,6 +1531,25 @@ export default function Dashboard() {
               <p className="text-center text-[var(--text-muted)] py-6 text-[12px]">
                 {t('dash.noClasses')}
               </p>
+            )}
+
+            {hasMoreClasses && (
+              <button
+                type="button"
+                onClick={() => setShowAllClasses((prev) => !prev)}
+                className="w-full px-3.5 py-2 text-left text-[12px] font-medium text-[var(--accent-text-soft)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5 border-t border-[var(--border)] transition-colors"
+              >
+                {showAllClasses ? (
+                  <ChevronDown size={13} strokeWidth={1.75} />
+                ) : (
+                  <ChevronRight size={13} strokeWidth={1.75} />
+                )}
+                <span>
+                  {showAllClasses
+                    ? t('dash.showLessClasses')
+                    : t('dash.showAllClasses', { count: visibleRows.length.toLocaleString() })}
+                </span>
+              </button>
             )}
 
             {showCollapsibleEmpty && (

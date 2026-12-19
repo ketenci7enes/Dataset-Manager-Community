@@ -33,6 +33,20 @@ pub fn convert_dataset(
     output_dir: String,
     options: ConvertOptions,
 ) -> Result<ConvertResult> {
+    convert_dataset_with_progress(dataset, target_format, output_dir, options, None)
+}
+
+pub fn convert_dataset_with_progress(
+    dataset: UnifiedDataset,
+    target_format: DetectedFormat,
+    output_dir: String,
+    options: ConvertOptions,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<ConvertResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow::anyhow!("Operation cancelled"));
+    }
+
     let base_output = Path::new(&output_dir);
     fs::create_dir_all(base_output)?;
 
@@ -57,17 +71,21 @@ pub fn convert_dataset(
             .collect()
     };
 
+    if let Some(cb) = on_progress {
+        cb(0, image_count, Some("Converting dataset"));
+    }
+
     let write_res: Result<String> = (|| match &target_format {
         DetectedFormat::YOLO { .. } => {
-            yolo::write_yolo_dataset(&dataset, &staging_dir, options.clone())?;
+            yolo::write_yolo_dataset_with_progress(&dataset, &staging_dir, options.clone(), on_progress)?;
             Ok(staging_dir.to_string_lossy().to_string())
         }
         DetectedFormat::COCO { .. } => {
-            coco::write_coco_dataset(&dataset, &staging_dir)?;
+            coco::write_coco_dataset_with_progress(&dataset, &staging_dir, on_progress)?;
             Ok(staging_dir.to_string_lossy().to_string())
         }
         DetectedFormat::VOC { .. } => {
-            voc::write_voc_dataset(&dataset, &staging_dir)?;
+            voc::write_voc_dataset_with_progress(&dataset, &staging_dir, on_progress)?;
             Ok(staging_dir.to_string_lossy().to_string())
         }
         DetectedFormat::LabelStudio { .. } => {
@@ -78,14 +96,14 @@ pub fn convert_dataset(
                 output_format: "Tasks".to_string(),
                 output_dir: Some(staging_dir.to_string_lossy().to_string()),
             };
-            label_studio::export_label_studio(dataset.clone(), ls_config)
+            label_studio::export_label_studio_with_progress(dataset.clone(), ls_config, on_progress)
         }
         DetectedFormat::TFRecord { .. } => {
-            tfrecord::write_tfrecord(dataset.clone(), &staging_dir)?;
+            tfrecord::write_tfrecord_with_progress(dataset.clone(), &staging_dir, on_progress)?;
             Ok(staging_dir.to_string_lossy().to_string())
         }
         DetectedFormat::HuggingFace { .. } => {
-            huggingface::write_huggingface_dataset(&dataset, &staging_dir)?;
+            huggingface::write_huggingface_dataset_with_progress(&dataset, &staging_dir, on_progress)?;
             Ok(staging_dir.to_string_lossy().to_string())
         }
         _ => Err(anyhow::anyhow!("Unsupported target format")),
@@ -102,6 +120,13 @@ pub fn convert_dataset(
     };
 
     if export_zip {
+        if crate::jobs::is_job_cancelled() {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+        if let Some(cb) = on_progress {
+            cb(image_count, image_count, Some("Packaging archive"));
+        }
         // Never overwrite an existing archive: the user's earlier export (or an unrelated
         // file) would be clobbered, and "undo" would then delete it.
         let slug = format_slug(&target_format);

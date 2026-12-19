@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { useI18n, LANGUAGES, Lang } from '../i18n';
 import { ThemeMode, useTheme } from '../hooks/useTheme';
+import { applyUiScale, readAppSettings, UI_SCALES, UiScale } from '../utils/appSettings';
+import { ThumbnailCacheStats } from '../types/dataset';
 
 type UpdateStatus =
   | 'idle'
@@ -69,6 +71,7 @@ export default function Settings() {
   const [organizerTemplate, setOrganizerTemplate] = useState('{class}_{index:06d}{ext}');
   const [organizerClassFolders, setOrganizerClassFolders] = useState(true);
   const [augmentSeed, setAugmentSeed] = useState(42);
+  const [uiScale, setUiScale] = useState<UiScale>(() => readAppSettings().uiScale);
   const [saved, setSaved] = useState(false);
 
   const [appVersion, setAppVersion] = useState('0.1.0');
@@ -77,6 +80,9 @@ export default function Settings() {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const [updateError, setUpdateError] = useState('');
   const updateRef = useRef<Update | null>(null);
+  const [cacheStats, setCacheStats] = useState<ThumbnailCacheStats | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheClearedBytes, setCacheClearedBytes] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +94,11 @@ export default function Settings() {
         .catch(() => {
           if (active) setAppVersion('0.1.0');
         });
+      invoke<ThumbnailCacheStats>('get_thumbnail_cache_stats')
+        .then((stats) => {
+          if (active && stats) setCacheStats(stats);
+        })
+        .catch(() => {});
     }
     return () => {
       active = false;
@@ -210,10 +221,22 @@ export default function Settings() {
     }
   }, []);
 
+  const handleUiScaleChange = (next: UiScale) => {
+    setUiScale(next);
+    applyUiScale(next);
+    try {
+      const raw = localStorage.getItem('dataset-manager-settings');
+      const parsed = raw ? JSON.parse(raw) : {};
+      const base = parsed && typeof parsed === 'object' ? parsed : {};
+      localStorage.setItem('dataset-manager-settings', JSON.stringify({ ...base, uiScale: next }));
+    } catch {}
+  };
+
   const saveSettings = () => {
     const settings = {
       theme: mode,
       language: lang,
+      uiScale,
       defaultExportDir,
       lsFromName,
       lsToName,
@@ -232,6 +255,22 @@ export default function Settings() {
     localStorage.removeItem('dataset-manager-language');
     localStorage.removeItem('dataset-manager-sidebar-collapsed');
     window.location.reload();
+  };
+
+  const handleClearCache = async () => {
+    if (!isTauri() || clearingCache) return;
+    setClearingCache(true);
+    setCacheClearedBytes(null);
+    try {
+      const freed = await invoke<number>('clear_thumbnail_cache');
+      setCacheClearedBytes(freed);
+      const nextStats = await invoke<ThumbnailCacheStats>('get_thumbnail_cache_stats');
+      setCacheStats(nextStats);
+    } catch (err) {
+      console.error('Failed to clear thumbnail cache:', err);
+    } finally {
+      setClearingCache(false);
+    }
   };
 
   const themeOptions: { value: ThemeMode; labelKey: string; icon: typeof Monitor }[] = [
@@ -298,6 +337,32 @@ export default function Settings() {
               ))}
             </select>
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+            {t('set.uiScale')}
+          </label>
+          <div className="rounded-[4px] p-0.5 bg-[var(--bg-subtle)] border border-[var(--border)] inline-flex items-center gap-0.5">
+            {UI_SCALES.map((scale) => {
+              const active = scale === uiScale;
+              return (
+                <button
+                  key={scale}
+                  type="button"
+                  onClick={() => handleUiScaleChange(scale)}
+                  aria-pressed={active}
+                  className={`h-[26px] px-2.5 rounded-[3px] text-[12px] font-medium font-mono tabular-nums inline-flex items-center justify-center whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-[var(--surface-active)] text-[var(--text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {scale}%
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11.5px] text-[var(--text-muted)]">{t('set.uiScaleDesc')}</p>
         </div>
       </section>
 
@@ -575,6 +640,42 @@ export default function Settings() {
 
       <section className="panel p-4 space-y-3">
         <h3 className="text-[13px] font-semibold text-[var(--text)]">{t('set.dataMgmt')}</h3>
+        <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-[var(--border)]">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-[12.5px] font-medium text-[var(--text)]">
+              {t('set.thumbCache')}
+            </div>
+            <p className="text-[11.5px] text-[var(--text-muted)]">
+              {t('set.thumbCacheDesc')}
+            </p>
+            {(cacheStats || cacheClearedBytes !== null) && (
+              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                {cacheStats && (
+                  <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]">
+                    {t('set.thumbCacheStats', {
+                      size: formatBytes(cacheStats.bytes),
+                      count: cacheStats.fileCount.toLocaleString(),
+                    })}
+                  </span>
+                )}
+                {cacheClearedBytes !== null && (
+                  <span className="text-[11.5px] font-mono text-[var(--success)]">
+                    {t('set.cacheCleared', { size: formatBytes(cacheClearedBytes) })}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleClearCache}
+            disabled={clearingCache || !isTauri()}
+            className="btn-secondary shrink-0"
+          >
+            <RotateCcw size={13.5} strokeWidth={1.75} className={clearingCache ? 'animate-spin' : ''} />
+            <span>{clearingCache ? t('set.clearingCache') : t('set.clearCache')}</span>
+          </button>
+        </div>
         <div>
           <button type="button" onClick={clearLocalData} className="btn-danger">
             <Trash2 size={14} strokeWidth={1.75} />

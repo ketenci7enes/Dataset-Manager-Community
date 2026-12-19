@@ -7,14 +7,29 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 pub fn write_tfrecord(dataset: UnifiedDataset, output_dir: &Path) -> Result<()> {
+    write_tfrecord_with_progress(dataset, output_dir, None)
+}
+
+pub fn write_tfrecord_with_progress(
+    dataset: UnifiedDataset,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<()> {
     fs::create_dir_all(output_dir)?;
 
     let record_path = output_dir.join("dataset.tfrecord");
     let mut writer = BufWriter::new(File::create(&record_path)?);
 
-    for image in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
         let example_bytes = encode_example(image, &dataset);
         write_record(&mut writer, &example_bytes)?;
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing TFRecord dataset"));
+        }
     }
     writer.flush()?;
 

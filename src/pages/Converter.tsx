@@ -20,6 +20,8 @@ import { useOperationStatus } from '../hooks/useOperationStatus';
 import { DetectedFormat, OperationResult } from '../types/dataset';
 import { useI18n } from '../i18n';
 import { readAppSettings } from '../utils/appSettings';
+import ErrorBanner from '../components/ErrorBanner';
+import { OutputResultActions } from '../components/OutputResultActions';
 
 type TargetFormatValue = 'YOLO' | 'COCO' | 'VOC' | 'LabelStudio' | 'TFRecord' | 'HuggingFace';
 
@@ -134,8 +136,11 @@ export default function Converter() {
   const [outputDir, setOutputDir] = useState(() => readAppSettings().defaultExportDir);
   const [exportZip, setExportZip] = useState(false);
   const [converting, setConverting] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
-  const [isError, setIsError] = useState(false);
+  const [result, setResult] = useState<{
+    message: string;
+    isError: boolean;
+    outputPath?: string;
+  } | null>(null);
 
   const selectedFormat = useMemo(
     () => FORMATS.find((f) => f.value === targetFormat) ?? FORMATS[1],
@@ -165,6 +170,7 @@ export default function Converter() {
     setResult(null);
     startOperation(`${t('conv.convert')} (${selectedFormat.label})`, {
       totalFiles: dataset.info.total_images,
+      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
     });
     try {
       const target = { type: targetFormat } as DetectedFormat;
@@ -175,22 +181,20 @@ export default function Converter() {
       });
       if (res.success === false) {
         const msg = t('conv.error', { error: res.message });
-        setResult(msg);
-        setIsError(true);
+        setResult({ message: msg, isError: true });
         finishOperation(msg, 'error');
       } else {
+        const actualOutputPath = res.outputPath || outputDir;
         const msg = t('conv.success', {
-          path: res.outputPath ?? outputDir,
+          path: actualOutputPath,
           count: res.affectedFiles ?? 0,
         });
-        setResult(msg);
-        setIsError(false);
+        setResult({ message: msg, isError: false, outputPath: actualOutputPath });
         finishOperation(msg, 'success');
       }
     } catch (err) {
       const msg = t('conv.error', { error: String(err) });
-      setResult(msg);
-      setIsError(true);
+      setResult({ message: msg, isError: true });
       finishOperation(msg, 'error');
     } finally {
       setConverting(false);
@@ -352,11 +356,15 @@ export default function Converter() {
         </div>
       </div>
 
-      {result && (
-        <div className={`font-mono text-[12px] break-words ${isError ? 'result-fail' : 'result-ok'}`}>
-          {result}
-        </div>
-      )}
+      {result &&
+        (result.isError ? (
+          <ErrorBanner error={result.message} />
+        ) : (
+          <div role="status" className="font-mono text-[12px] break-words result-ok space-y-2">
+            <div>{result.message}</div>
+            <OutputResultActions outputPath={result.outputPath} />
+          </div>
+        ))}
     </div>
   );
 }

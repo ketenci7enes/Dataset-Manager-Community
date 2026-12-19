@@ -20,6 +20,8 @@ import { useOperationStatus } from '../hooks/useOperationStatus';
 import { useI18n } from '../i18n';
 import { OperationResult } from '../types/dataset';
 import { readAppSettings } from '../utils/appSettings';
+import { CopyErrorButton, OutputResultActions } from '../components/OutputResultActions';
+import ErrorBanner from '../components/ErrorBanner';
 
 const AUGMENT_OPS = [
   { opType: 'Flip', params: { horizontal: true, vertical: false }, icon: FlipHorizontal2 },
@@ -154,7 +156,9 @@ export default function Augment() {
     const validSeed = Number.isFinite(seed) && seed >= 0 ? seed : 42;
     setRunning(true);
     setResult(null);
-    startOperation(t('aug.running'));
+    startOperation(t('aug.running'), {
+      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+    });
     try {
       const res = await invoke<OperationResult>('run_augmentation', {
         dataset: null,
@@ -394,14 +398,23 @@ export default function Augment() {
             <p className="text-[11.5px] text-[var(--danger)]">{t('aug.sameAsSource')}</p>
           )}
 
-          {result && (
-            <div className={`${result.success ? 'result-ok' : 'result-fail'} text-[12px] break-words`}>
-              <div>{result.message}</div>
-              {result.outputPath && (
-                <div className="mt-0.5 font-mono text-[11px] break-all selectable">{result.outputPath}</div>
-              )}
-            </div>
-          )}
+          {result &&
+            (result.success ? (
+              <div
+                role="status"
+                className="result-ok text-[12px] break-words space-y-2"
+              >
+                <div>{result.message}</div>
+                {(result.outputPath || outputDir) && (
+                  <div className="font-mono text-[11px] break-all selectable">
+                    {result.outputPath || outputDir}
+                  </div>
+                )}
+                <OutputResultActions outputPath={result.outputPath || outputDir} />
+              </div>
+            ) : (
+              <ErrorBanner error={result.message} />
+            ))}
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-mono text-[var(--text-muted)] truncate">
@@ -478,7 +491,13 @@ export default function Augment() {
 
         <div className="flex-1 min-h-0 p-4 flex items-center justify-center overflow-auto">
           {previewError ? (
-            <div className="result-fail max-w-lg break-words">{previewError}</div>
+            <div
+              role="alert"
+              className="result-fail max-w-lg break-words flex items-start justify-between gap-2"
+            >
+              <div className="min-w-0 flex-1">{previewError}</div>
+              <CopyErrorButton text={previewError} />
+            </div>
           ) : activeOps.length === 0 ? (
             sampleSrc ? (
               <div className="flex flex-col items-center gap-3 w-full h-full justify-center">

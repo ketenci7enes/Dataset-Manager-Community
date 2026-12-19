@@ -23,14 +23,17 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useDataset } from '../hooks/useDataset';
+import { useOperationStatus } from '../hooks/useOperationStatus';
 import {
   BBox,
+  DeleteImagesResponse,
   UnifiedAnnotation,
   UnifiedDataset,
   UnifiedImage,
 } from '../types/dataset';
 import { useI18n } from '../i18n';
 import ContextMenu, { ContextMenuItem } from '../components/ContextMenu';
+import Dialog from '../components/Dialog';
 
 type SortBy = 'name' | 'ann_desc' | 'ann_asc';
 type Density = 'S' | 'M' | 'L';
@@ -50,6 +53,8 @@ const DENSITY_CONFIG: Record<Density, { gridClass: string; pageSize: number }> =
   },
 };
 
+const THUMBNAIL_CHUNK_SIZE = 12;
+
 function useThumbnails(imagePaths: string[]) {
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const requestedRef = useRef<Set<string>>(new Set());
@@ -58,28 +63,52 @@ function useThumbnails(imagePaths: string[]) {
   const key = imagePaths.join('|');
 
   useEffect(() => {
-    const toLoad = latestPathsRef.current.filter((p) => p && !requestedRef.current.has(p));
-    if (toLoad.length === 0) return;
+    const missingPaths = latestPathsRef.current.filter((p) => p && !requestedRef.current.has(p));
+    if (missingPaths.length === 0) return;
 
-    toLoad.forEach((p) => requestedRef.current.add(p));
+    let cancelled = false;
+    let activeChunk: string[] = [];
 
-    invoke<string[]>('generate_thumbnails_batch', {
-      imagePaths: toLoad,
-      maxSize: 200,
-    })
-      .then((results) => {
-        setThumbnails((prev) => {
-          const next = { ...prev };
-          toLoad.forEach((path, idx) => {
-            if (results[idx]) next[path] = results[idx];
+    const loadChunks = async () => {
+      for (let i = 0; i < missingPaths.length; i += THUMBNAIL_CHUNK_SIZE) {
+        if (cancelled) return;
+        const chunk = missingPaths.slice(i, i + THUMBNAIL_CHUNK_SIZE);
+        activeChunk = chunk;
+        chunk.forEach((p) => requestedRef.current.add(p));
+        try {
+          const results = await invoke<string[]>('generate_thumbnails_batch', {
+            imagePaths: chunk,
+            maxSize: 200,
           });
-          return next;
-        });
-      })
-      .catch((err) => {
-        console.error('Failed to load thumbnails:', err);
-        toLoad.forEach((p) => requestedRef.current.delete(p));
-      });
+          if (cancelled) return;
+          activeChunk = [];
+          setThumbnails((prev) => {
+            const next = { ...prev };
+            let changed = false;
+            chunk.forEach((path, idx) => {
+              if (results[idx] && prev[path] !== results[idx]) {
+                next[path] = results[idx];
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
+          });
+        } catch (err) {
+          if (cancelled) return;
+          activeChunk = [];
+          console.error('Failed to load thumbnails:', err);
+          chunk.forEach((p) => requestedRef.current.delete(p));
+        }
+      }
+    };
+
+    void loadChunks();
+
+    return () => {
+      cancelled = true;
+      activeChunk.forEach((p) => requestedRef.current.delete(p));
+      activeChunk = [];
+    };
   }, [key]);
 
   return thumbnails;
@@ -87,10 +116,12 @@ function useThumbnails(imagePaths: string[]) {
 
 export default function Explorer() {
   const { currentWorkspace } = useWorkspace();
-  const { dataset, loading, error, scanWorkspace, progress, images, setDataset } = useDataset();
+  const { dataset, loading, error, scanWorkspace, progress, images, setDataset, removeImages } = useDataset();
+  const { showUndoTrash } = useOperationStatus();
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState('');
   const [density, setDensity] = useState<Density>('M');
   const [sortBy, setSortBy] = useState<SortBy>('name');
   const [showBBoxes, setShowBBoxes] = useState(false);
@@ -104,11 +135,13 @@ export default function Explorer() {
   const [filterDrafts, setFilterDrafts] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+  const [focusedTileIdx, setFocusedTileIdx] = useState<number>(0);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; image: UnifiedImage } | null>(null);
   const skipNextPageResetRef = useRef(false);
   const lastSelectedIdRef = useRef<number | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const tileRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
   const pageSize = DENSITY_CONFIG[density].pageSize;
   const workspacePath = currentWorkspace?.path ?? null;
@@ -116,7 +149,7 @@ export default function Explorer() {
   useEffect(() => {
     setSelectionMode(false);
     setSelectedIds(new Set());
-    setFocusedIdx(null);
+    setFocusedTileIdx(0);
     setContextMenu(null);
     setFilterDrafts(false);
     lastSelectedIdRef.current = null;
@@ -140,7 +173,7 @@ export default function Explorer() {
       return;
     }
     setPage(1);
-    setFocusedIdx(null);
+    setFocusedTileIdx(0);
   }, [debouncedSearch, filterClass, filterDrafts, sortBy]);
 
   useEffect(() => {
@@ -236,6 +269,14 @@ export default function Explorer() {
     [filteredImages, currentPage, pageSize],
   );
 
+  useEffect(() => {
+    tileRefs.current = tileRefs.current.slice(0, paginatedImages.length);
+    setFocusedTileIdx((prev) => {
+      if (paginatedImages.length === 0) return 0;
+      return Math.min(Math.max(0, prev), paginatedImages.length - 1);
+    });
+  }, [paginatedImages.length]);
+
   const imagePaths = useMemo(
     () => paginatedImages.map((img) => stripFileProtocol(img.source_path)),
     [paginatedImages],
@@ -253,6 +294,25 @@ export default function Explorer() {
     lastSelectedIdRef.current = null;
   }, []);
 
+  const commitPageInput = useCallback(() => {
+    const trimmed = pageInput.trim();
+    if (!trimmed) {
+      setPageInput('');
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isNaN(parsed)) {
+      setPageInput('');
+      return;
+    }
+    const target = Math.min(totalPages, Math.max(1, parsed));
+    if (target !== currentPage) {
+      setPage(target);
+      setFocusedTileIdx(0);
+    }
+    setPageInput('');
+  }, [pageInput, totalPages, currentPage]);
+
   useEffect(() => {
     const onEscape = () => {
       if (contextMenu) {
@@ -260,10 +320,6 @@ export default function Explorer() {
         return;
       }
       if (confirmDeleteImages.length > 0) {
-        if (!deleting) {
-          setConfirmDeleteImages([]);
-          setDeleteError(null);
-        }
         return;
       }
       if (selectedImage) {
@@ -277,7 +333,7 @@ export default function Explorer() {
 
     window.addEventListener('dm:escape', onEscape);
     return () => window.removeEventListener('dm:escape', onEscape);
-  }, [contextMenu, confirmDeleteImages.length, deleting, selectedImage, selectionMode, selectedIds.size, exitSelectionMode]);
+  }, [contextMenu, confirmDeleteImages.length, selectedImage, selectionMode, selectedIds.size, exitSelectionMode]);
 
   const openDeleteConfirm = useCallback((imgs: UnifiedImage[]) => {
     if (imgs.length === 0) return;
@@ -341,11 +397,14 @@ export default function Explorer() {
     const idsToDelete = confirmDeleteImages.map((img) => img.id);
     const deletedSet = new Set(idsToDelete);
     try {
-      const updated = await invoke<UnifiedDataset>('delete_dataset_images', {
+      const res = await invoke<DeleteImagesResponse>('delete_dataset_images_recoverable', {
         imageIds: idsToDelete,
         deleteFiles: true,
       });
-      setDataset(updated);
+      removeImages(res.removedIds);
+      if (res.trashBatchId) {
+        showUndoTrash(res.trashBatchId, res.trashedCount || idsToDelete.length);
+      }
       setSelectedIds((prev) => {
         const next = new Set(prev);
         idsToDelete.forEach((id) => next.delete(id));
@@ -363,29 +422,54 @@ export default function Explorer() {
     }
   };
 
-  const handleGridKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (selectedImage || confirmDeleteImages.length > 0 || paginatedImages.length === 0) return;
+  const handleTileKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>, idx: number) => {
+      if (e.target !== e.currentTarget && (e.key === 'Enter' || e.key === ' ')) return;
+      if (selectedImage || confirmDeleteImages.length > 0 || paginatedImages.length === 0) return;
 
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setFocusedIdx((prev) => {
-        if (prev === null) return 0;
-        return Math.min(paginatedImages.length - 1, prev + 1);
-      });
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setFocusedIdx((prev) => {
-        if (prev === null) return 0;
-        return Math.max(0, prev - 1);
-      });
-    } else if ((e.key === 'Enter' || e.key === ' ') && focusedIdx !== null) {
-      const target = paginatedImages[focusedIdx];
-      if (target) {
+      const moveFocus = (nextIdx: number) => {
+        setFocusedTileIdx(nextIdx);
+        tileRefs.current[nextIdx]?.focus();
+      };
+
+      if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setSelectedImage(target);
+        moveFocus(Math.min(paginatedImages.length - 1, idx + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        moveFocus(Math.max(0, idx - 1));
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const cols = gridRef.current
+          ? getComputedStyle(gridRef.current).gridTemplateColumns.split(' ').filter(Boolean).length || 1
+          : 1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(paginatedImages.length - 1, idx + cols)
+            : Math.max(0, idx - cols);
+        moveFocus(nextIdx);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        moveFocus(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        moveFocus(paginatedImages.length - 1);
+      } else if (e.key === 'Enter') {
+        const target = paginatedImages[idx];
+        if (target) {
+          e.preventDefault();
+          setSelectedImage(target);
+        }
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        const target = paginatedImages[idx];
+        if (target) {
+          toggleSelectImage(target.id, e.shiftKey);
+        }
       }
-    }
-  };
+    },
+    [selectedImage, confirmDeleteImages.length, paginatedImages, toggleSelectImage],
+  );
 
   const contextMenuItems: ContextMenuItem[] = useMemo(() => {
     if (!contextMenu) return [];
@@ -538,7 +622,7 @@ export default function Explorer() {
                 onClick={() => {
                   setDensity(d);
                   setPage(1);
-                  setFocusedIdx(null);
+                  setFocusedTileIdx(0);
                 }}
                 className={`w-[24px] h-[22px] text-[11px] font-mono rounded-[3px] transition-colors ${
                   density === d
@@ -623,46 +707,60 @@ export default function Explorer() {
         </div>
       )}
 
-      <div
-        ref={gridRef}
-        tabIndex={0}
-        onKeyDown={handleGridKeyDown}
-        className="flex-1 min-h-0 overflow-y-auto p-3 focus:outline-none"
-      >
+      <div className="flex-1 min-h-0 overflow-y-auto p-3">
         {paginatedImages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)] min-h-[260px] gap-2.5">
             <ImageIcon size={32} strokeWidth={1.5} />
             <p className="text-[13px]">{t('exp.noImages')}</p>
           </div>
         ) : (
-          <div className={`grid ${DENSITY_CONFIG[density].gridClass}`}>
-            {paginatedImages.map((img, idx) => (
-              <ImageTile
-                key={img.id}
-                image={img}
-                selected={selectedImage?.id === img.id}
-                checked={selectedIds.has(img.id)}
-                focused={focusedIdx === idx}
-                selectionMode={selectionMode}
-                showBBoxes={showBBoxes}
-                categoryColorMap={categoryColorMap}
-                thumbnail={thumbnails[stripFileProtocol(img.source_path)]}
-                onClick={(e) => {
-                  setFocusedIdx(idx);
-                  if (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey) {
-                    toggleSelectImage(img.id, e.shiftKey);
-                  } else {
-                    setSelectedImage(img);
-                  }
-                }}
-                onToggleSelect={(shiftKey) => toggleSelectImage(img.id, shiftKey)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setFocusedIdx(idx);
-                  setContextMenu({ x: e.clientX, y: e.clientY, image: img });
-                }}
-              />
-            ))}
+          <div
+            ref={gridRef}
+            role="grid"
+            aria-label={t('exp.gridLabel')}
+            className={`grid ${DENSITY_CONFIG[density].gridClass}`}
+          >
+            {paginatedImages.map((img, idx) => {
+              const isSelected = selectedIds.has(img.id);
+              return (
+                <ImageTile
+                  key={img.id}
+                  tileRef={(el) => {
+                    tileRefs.current[idx] = el;
+                  }}
+                  image={img}
+                  selected={selectedImage?.id === img.id}
+                  checked={isSelected}
+                  tabIndex={idx === focusedTileIdx ? 0 : -1}
+                  ariaSelected={isSelected}
+                  ariaLabel={t('exp.tileAria', {
+                    name: img.file_name,
+                    count: img.annotations.length,
+                    selected: isSelected ? t('exp.selected') : t('exp.notSelected'),
+                  })}
+                  selectionMode={selectionMode}
+                  showBBoxes={showBBoxes}
+                  categoryColorMap={categoryColorMap}
+                  thumbnail={thumbnails[stripFileProtocol(img.source_path)]}
+                  onFocus={() => setFocusedTileIdx(idx)}
+                  onKeyDown={(e) => handleTileKeyDown(e, idx)}
+                  onClick={(e) => {
+                    setFocusedTileIdx(idx);
+                    if (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey) {
+                      toggleSelectImage(img.id, e.shiftKey);
+                    } else {
+                      setSelectedImage(img);
+                    }
+                  }}
+                  onToggleSelect={(shiftKey) => toggleSelectImage(img.id, shiftKey)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setFocusedTileIdx(idx);
+                    setContextMenu({ x: e.clientX, y: e.clientY, image: img });
+                  }}
+                />
+              );
+            })}
           </div>
         )}
       </div>
@@ -677,11 +775,33 @@ export default function Explorer() {
             })}
           </span>
           <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={1}
+              max={totalPages}
+              inputMode="numeric"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitPageInput();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setPageInput('');
+                }
+              }}
+              onBlur={commitPageInput}
+              aria-label={t('exp.goToPage')}
+              placeholder={t('exp.goToPage')}
+              className="input w-16 h-[26px] text-[12px] font-mono tabular-nums px-1.5 text-center"
+            />
             <button
               type="button"
               onClick={() => {
                 setPage((p) => Math.max(1, p - 1));
-                setFocusedIdx(null);
+                setFocusedTileIdx(0);
               }}
               disabled={currentPage === 1}
               className="btn-subtle h-[24px] px-2 text-[12px]"
@@ -693,7 +813,7 @@ export default function Explorer() {
               type="button"
               onClick={() => {
                 setPage((p) => Math.min(totalPages, p + 1));
-                setFocusedIdx(null);
+                setFocusedTileIdx(0);
               }}
               disabled={currentPage === totalPages}
               className="btn-subtle h-[24px] px-2 text-[12px]"
@@ -732,53 +852,55 @@ export default function Explorer() {
       )}
 
       {confirmDeleteImages.length > 0 && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
-          onClick={() => {
+        <Dialog
+          role="alertdialog"
+          ariaLabel={t('exp.deleteConfirmTitle')}
+          initialFocusRef={cancelDeleteBtnRef}
+          closeOnOverlayClick={!deleting}
+          closeOnEscape={!deleting}
+          onClose={() => {
             if (!deleting) {
               setConfirmDeleteImages([]);
               setDeleteError(null);
             }
           }}
+          overlayClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+          panelClassName="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] max-w-md w-full p-5 shadow-md"
         >
-          <div
-            className="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] max-w-md w-full p-5 shadow-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-[14px] font-semibold text-[var(--text)]">
-              {t('exp.deleteConfirmTitle')}
-            </h3>
-            <p className="mt-2 text-[12.5px] text-[var(--text-secondary)] break-words">
-              {confirmDeleteImages.length === 1
-                ? t('exp.deleteConfirmDesc', { name: confirmDeleteImages[0].file_name })
-                : t('exp.deleteMultiConfirmDesc', { count: confirmDeleteImages.length })}
-            </p>
-            {deleteError && (
-              <div className="mt-3 result-fail break-words">{deleteError}</div>
-            )}
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDeleteImages([]);
-                  setDeleteError(null);
-                }}
-                disabled={deleting}
-                className="btn-secondary"
-              >
-                {t('exp.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                disabled={deleting}
-                className="btn-danger"
-              >
-                {deleting ? t('exp.deleting') : t('exp.confirmDelete')}
-              </button>
-            </div>
+          <h3 className="text-[14px] font-semibold text-[var(--text)]">
+            {t('exp.deleteConfirmTitle')}
+          </h3>
+          <p className="mt-2 text-[12.5px] text-[var(--text-secondary)] break-words">
+            {confirmDeleteImages.length === 1
+              ? t('exp.deleteConfirmDesc', { name: confirmDeleteImages[0].file_name })
+              : t('exp.deleteMultiConfirmDesc', { count: confirmDeleteImages.length })}
+          </p>
+          {deleteError && (
+            <div className="mt-3 result-fail break-words">{deleteError}</div>
+          )}
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              ref={cancelDeleteBtnRef}
+              type="button"
+              onClick={() => {
+                setConfirmDeleteImages([]);
+                setDeleteError(null);
+              }}
+              disabled={deleting}
+              className="btn-secondary"
+            >
+              {t('exp.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="btn-danger"
+            >
+              {deleting ? t('exp.deleting') : t('exp.confirmDelete')}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );
@@ -827,6 +949,47 @@ function bboxesEqual(a: BBox, b: BBox): boolean {
     Math.abs(a.width - b.width) < 1e-4 &&
     Math.abs(a.height - b.height) < 1e-4
   );
+}
+
+function computeBBoxMove(orig: BBox, dx: number, dy: number, imgW: number, imgH: number): BBox {
+  const safeW = Math.max(1, imgW);
+  const safeH = Math.max(1, imgH);
+  const bw = Math.min(safeW, Math.max(Math.min(1, safeW), orig.width));
+  const bh = Math.min(safeH, Math.max(Math.min(1, safeH), orig.height));
+  return {
+    x: Math.max(0, Math.min(safeW - bw, orig.x + dx)),
+    y: Math.max(0, Math.min(safeH - bh, orig.y + dy)),
+    width: bw,
+    height: bh,
+  };
+}
+
+function applyCoordField(
+  bbox: BBox,
+  field: 'x' | 'y' | 'w' | 'h',
+  rawValue: number,
+  imgW: number,
+  imgH: number,
+): BBox {
+  const safeW = Math.max(1, imgW);
+  const safeH = Math.max(1, imgH);
+  const minW = Math.min(1, safeW);
+  const minH = Math.min(1, safeH);
+  const curW = Math.max(minW, Math.min(safeW, bbox.width));
+  const curH = Math.max(minH, Math.min(safeH, bbox.height));
+  const curX = Math.max(0, Math.min(safeW - curW, bbox.x));
+  const curY = Math.max(0, Math.min(safeH - curH, bbox.y));
+
+  if (field === 'x') {
+    return { x: Math.max(0, Math.min(safeW - curW, rawValue)), y: curY, width: curW, height: curH };
+  }
+  if (field === 'y') {
+    return { x: curX, y: Math.max(0, Math.min(safeH - curH, rawValue)), width: curW, height: curH };
+  }
+  if (field === 'w') {
+    return { x: curX, y: curY, width: Math.max(minW, Math.min(safeW - curX, rawValue)), height: curH };
+  }
+  return { x: curX, y: curY, width: curW, height: Math.max(minH, Math.min(safeH - curY, rawValue)) };
 }
 
 function computeDraggedBBox(
@@ -1052,6 +1215,7 @@ function AnnotationSvgOverlay({
   return (
     <svg
       ref={svgRef}
+      aria-hidden="true"
       viewBox={`0 0 ${w} ${h}`}
       preserveAspectRatio={compact ? 'xMidYMid slice' : 'none'}
       className={`absolute inset-0 w-full h-full ${editable ? 'pointer-events-auto' : 'pointer-events-none'}`}
@@ -1262,26 +1426,36 @@ function getAnnotationBadge(ann: UnifiedAnnotation): string {
 }
 
 function ImageTile({
+  tileRef,
   image,
   selected,
   checked,
-  focused,
+  tabIndex,
+  ariaSelected,
+  ariaLabel,
   selectionMode,
   showBBoxes,
   categoryColorMap,
   thumbnail,
+  onFocus,
+  onKeyDown,
   onClick,
   onToggleSelect,
   onContextMenu,
 }: {
+  tileRef?: (el: HTMLDivElement | null) => void;
   image: UnifiedImage;
   selected: boolean;
   checked: boolean;
-  focused: boolean;
+  tabIndex: number;
+  ariaSelected: boolean;
+  ariaLabel: string;
   selectionMode: boolean;
   showBBoxes: boolean;
   categoryColorMap: Map<number, string>;
   thumbnail?: string;
+  onFocus: () => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   onToggleSelect: (shiftKey: boolean) => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
@@ -1293,15 +1467,20 @@ function ImageTile({
   const borderClass =
     checked || selected
       ? 'border-[1.5px] border-[var(--accent)]'
-      : focused
-        ? 'border border-[var(--accent)]'
-        : 'border border-[var(--border)] hover:border-[var(--border-strong)]';
+      : 'border border-[var(--border)] hover:border-[var(--border-strong)]';
 
   return (
     <div
+      ref={tileRef}
+      role="gridcell"
+      tabIndex={tabIndex}
+      aria-selected={ariaSelected}
+      aria-label={ariaLabel}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className={`group relative flex flex-col rounded-[4px] overflow-hidden bg-[var(--surface)] transition-colors cursor-pointer ${borderClass}`}
+      className={`group relative flex flex-col rounded-[4px] overflow-hidden bg-[var(--surface)] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${borderClass}`}
     >
       <div className="relative aspect-[4/3] w-full bg-[var(--bg-subtle)] overflow-hidden">
         <img
@@ -1350,13 +1529,15 @@ function ImageTile({
         >
           {image.file_name}
         </span>
-        <span
-          className={`text-[11px] font-mono tabular-nums shrink-0 ${
-            annCount === 0 ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'
-          }`}
-        >
-          {annCount}
-        </span>
+        {annCount === 0 ? (
+          <span className="px-1.5 py-[1px] rounded-[3px] text-[10.5px] font-mono leading-tight bg-[var(--warning-bg)] border border-[var(--warning-border)] text-[var(--warning)] whitespace-nowrap shrink-0">
+            {t('exp.noAnnotationsBadge')}
+          </span>
+        ) : (
+          <span className="text-[11px] font-mono tabular-nums shrink-0 text-[var(--text-secondary)]">
+            {annCount}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -1398,8 +1579,16 @@ function ImageDetailModal({
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [coordInputs, setCoordInputs] = useState<{ x: string; y: string; w: string; h: string }>({
+    x: '0',
+    y: '0',
+    w: '1',
+    h: '1',
+  });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const editingCoordFieldRef = useRef<'x' | 'y' | 'w' | 'h' | null>(null);
+  const coordSnapshotRef = useRef<UnifiedAnnotation[] | null>(null);
   const zoomRef = useRef<number>(1);
   const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const didPanRef = useRef<boolean>(false);
@@ -1453,6 +1642,8 @@ function ImageDetailModal({
     setSaveFeedback(null);
     setSaveToDisk(image.source_format.type === 'YOLO');
     preDragAnnsRef.current = null;
+    editingCoordFieldRef.current = null;
+    coordSnapshotRef.current = null;
     panDragRef.current = null;
     didPanRef.current = false;
     setIsPanning(false);
@@ -1613,12 +1804,10 @@ function ImageDetailModal({
       }
 
       if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
         if (selectedAnnId !== null) {
+          e.preventDefault();
+          e.stopPropagation();
           setSelectedAnnId(null);
-        } else {
-          onClose();
         }
         return;
       }
@@ -1657,12 +1846,49 @@ function ImageDetailModal({
         }
       }
 
-      if (e.key === 'ArrowLeft' && hasPrev) {
-        e.preventDefault();
-        onSelectImage(filteredImages[currentIdx - 1]);
-      } else if (e.key === 'ArrowRight' && hasNext) {
-        e.preventDefault();
-        onSelectImage(filteredImages[currentIdx + 1]);
+      const isArrowKey =
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown';
+
+      if (isArrowKey) {
+        if (selectedAnnId !== null) {
+          if (!e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            if (saving) return;
+            const selectedAnn = draftAnnsRef.current.find((a) => a.id === selectedAnnId);
+            const hasObb = selectedAnn && Array.isArray(selectedAnn.obb) && selectedAnn.obb.length === 8;
+            const hasSeg =
+              selectedAnn &&
+              Array.isArray(selectedAnn.segmentation) &&
+              selectedAnn.segmentation.some((p) => p.length >= 6);
+            if (!selectedAnn || !selectedAnn.bbox || hasObb || hasSeg) return;
+            const step = e.shiftKey ? 10 : 1;
+            const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+            const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+            const nextBBox = e.altKey
+              ? computeDraggedBBox(selectedAnn.bbox, 'se', dx, dy, image.width || 1, image.height || 1)
+              : computeBBoxMove(selectedAnn.bbox, dx, dy, image.width || 1, image.height || 1);
+            if (!bboxesEqual(selectedAnn.bbox, nextBBox)) {
+              const snapshot = draftAnnsRef.current;
+              const nextAnns = snapshot.map((a) =>
+                a.id === selectedAnn.id
+                  ? { ...a, bbox: nextBBox, area: nextBBox.width * nextBBox.height }
+                  : a,
+              );
+              persistAnnotations(nextAnns, true, snapshot);
+            }
+          }
+          return;
+        }
+        if (e.key === 'ArrowLeft' && hasPrev) {
+          e.preventDefault();
+          onSelectImage(filteredImages[currentIdx - 1]);
+        } else if (e.key === 'ArrowRight' && hasNext) {
+          e.preventDefault();
+          onSelectImage(filteredImages[currentIdx + 1]);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -1679,9 +1905,10 @@ function ImageDetailModal({
     saving,
     handleUndo,
     persistAnnotations,
-    onClose,
     zoomByFactor,
     resetZoom,
+    image.width,
+    image.height,
   ]);
 
   const draftCount = useMemo(
@@ -1691,6 +1918,99 @@ function ImageDetailModal({
 
   const imgW = image.width || 1;
   const imgH = image.height || 1;
+
+  const selectedBoxAnn = useMemo(() => {
+    if (selectedAnnId === null) return null;
+    const ann = draftAnns.find((a) => a.id === selectedAnnId);
+    if (!ann || !ann.bbox) return null;
+    const hasObb = Array.isArray(ann.obb) && ann.obb.length === 8;
+    const hasSeg = Array.isArray(ann.segmentation) && ann.segmentation.some((p) => p.length >= 6);
+    if (hasObb || hasSeg) return null;
+    return ann;
+  }, [draftAnns, selectedAnnId]);
+
+  useEffect(() => {
+    if (!selectedBoxAnn) {
+      editingCoordFieldRef.current = null;
+      coordSnapshotRef.current = null;
+      return;
+    }
+    const next = {
+      x: String(Math.round(selectedBoxAnn.bbox.x)),
+      y: String(Math.round(selectedBoxAnn.bbox.y)),
+      w: String(Math.round(selectedBoxAnn.bbox.width)),
+      h: String(Math.round(selectedBoxAnn.bbox.height)),
+    };
+    setCoordInputs((prev) => {
+      const editing = editingCoordFieldRef.current;
+      return {
+        x: editing === 'x' ? prev.x : next.x,
+        y: editing === 'y' ? prev.y : next.y,
+        w: editing === 'w' ? prev.w : next.w,
+        h: editing === 'h' ? prev.h : next.h,
+      };
+    });
+  }, [
+    selectedBoxAnn?.id,
+    selectedBoxAnn?.bbox.x,
+    selectedBoxAnn?.bbox.y,
+    selectedBoxAnn?.bbox.width,
+    selectedBoxAnn?.bbox.height,
+  ]);
+
+  const handleCoordChange = (field: 'x' | 'y' | 'w' | 'h', rawText: string) => {
+    setCoordInputs((prev) => ({ ...prev, [field]: rawText }));
+    if (!selectedBoxAnn || saving) return;
+    if (!coordSnapshotRef.current) {
+      coordSnapshotRef.current = draftAnnsRef.current;
+    }
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    const nextBBox = applyCoordField(selectedBoxAnn.bbox, field, parsed, imgW, imgH);
+    if (!bboxesEqual(selectedBoxAnn.bbox, nextBBox)) {
+      setDraftAnns((prev) =>
+        prev.map((a) =>
+          a.id === selectedBoxAnn.id
+            ? { ...a, bbox: nextBBox, area: nextBBox.width * nextBBox.height }
+            : a,
+        ),
+      );
+    }
+  };
+
+  const commitCoordField = (field: 'x' | 'y' | 'w' | 'h') => {
+    if (editingCoordFieldRef.current === field) {
+      editingCoordFieldRef.current = null;
+    }
+    const snapshot = coordSnapshotRef.current;
+    coordSnapshotRef.current = null;
+    if (!selectedBoxAnn) return;
+    const currentAnn = draftAnnsRef.current.find((a) => a.id === selectedBoxAnn.id);
+    if (!currentAnn) return;
+    const parsed = Number(coordInputs[field].trim());
+    const finalBBox =
+      coordInputs[field].trim() !== '' && Number.isFinite(parsed)
+        ? applyCoordField(currentAnn.bbox, field, parsed, imgW, imgH)
+        : currentAnn.bbox;
+    const nextAnns = draftAnnsRef.current.map((a) =>
+      a.id === currentAnn.id
+        ? { ...a, bbox: finalBBox, area: finalBBox.width * finalBBox.height }
+        : a,
+    );
+    setCoordInputs({
+      x: String(Math.round(finalBBox.x)),
+      y: String(Math.round(finalBBox.y)),
+      w: String(Math.round(finalBBox.width)),
+      h: String(Math.round(finalBBox.height)),
+    });
+    if (!snapshot || saving) return;
+    const origAnn = snapshot.find((a) => a.id === currentAnn.id);
+    if (origAnn && !bboxesEqual(origAnn.bbox, finalBBox)) {
+      persistAnnotations(nextAnns, true, snapshot);
+    }
+  };
   const fitScale =
     viewportSize.vw > 0 && viewportSize.vh > 0
       ? Math.min(
@@ -1758,14 +2078,14 @@ function ImageDetailModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4"
-      onClick={onClose}
+    <Dialog
+      open={true}
+      onClose={onClose}
+      ariaLabel={image.file_name}
+      closeOnEscape={true}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4"
+      panelClassName="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] w-[95vw] max-w-[1440px] h-[92vh] flex flex-col shadow-md overflow-hidden"
     >
-      <div
-        className="bg-[var(--surface)] border border-[var(--border-strong)] rounded-[6px] w-[95vw] max-w-[1440px] h-[92vh] flex flex-col shadow-md overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="h-[44px] px-3.5 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h3 className="font-mono text-[13px] font-medium text-[var(--text)] truncate min-w-0">
@@ -1925,8 +2245,8 @@ function ImageDetailModal({
                 onClick={() => zoomByFactor(1 / 1.25)}
                 disabled={zoom <= 1}
                 className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
-                title="Zoom out (-)"
-                aria-label="Zoom out"
+                title={`${t('exp.zoomOut')} (-)`}
+                aria-label={t('exp.zoomOut')}
               >
                 <ZoomOut size={13} strokeWidth={1.75} />
               </button>
@@ -1934,7 +2254,8 @@ function ImageDetailModal({
                 type="button"
                 onClick={resetZoom}
                 className="px-1.5 h-[24px] rounded-[3px] text-[11px] font-mono tabular-nums text-[var(--text)] hover:bg-[var(--bg-subtle)] transition-colors"
-                title="Reset zoom (0)"
+                title={`${t('exp.zoomReset')} (0)`}
+                aria-label={t('exp.zoomReset')}
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -1943,8 +2264,8 @@ function ImageDetailModal({
                 onClick={() => zoomByFactor(1.25)}
                 disabled={zoom >= 8}
                 className="icon-btn h-[24px] w-[24px] disabled:opacity-40 disabled:pointer-events-none"
-                title="Zoom in (+)"
-                aria-label="Zoom in"
+                title={`${t('exp.zoomIn')} (+)`}
+                aria-label={t('exp.zoomIn')}
               >
                 <ZoomIn size={13} strokeWidth={1.75} />
               </button>
@@ -1952,8 +2273,8 @@ function ImageDetailModal({
                 type="button"
                 onClick={resetZoom}
                 className="icon-btn h-[24px] w-[24px]"
-                title="Fit to viewport (0)"
-                aria-label="Fit to viewport"
+                title={`${t('exp.zoomReset')} (0)`}
+                aria-label={t('exp.zoomReset')}
               >
                 <Maximize2 size={12.5} strokeWidth={1.75} />
               </button>
@@ -2019,6 +2340,55 @@ function ImageDetailModal({
               )}
             </div>
 
+            {selectedBoxAnn && (
+              <div className="p-2.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2">
+                <div className="text-[11.5px] font-semibold text-[var(--text)]">
+                  {t('exp.boxCoords')}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    { field: 'x' as const, label: t('exp.boxX'), min: 0, max: imgW },
+                    { field: 'y' as const, label: t('exp.boxY'), min: 0, max: imgH },
+                    { field: 'w' as const, label: t('exp.boxW'), min: 1, max: imgW },
+                    { field: 'h' as const, label: t('exp.boxH'), min: 1, max: imgH },
+                  ]).map(({ field, label, min, max }) => (
+                    <label key={field} className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[11px] font-mono text-[var(--text-secondary)] w-4 shrink-0">
+                        {label}
+                      </span>
+                      <input
+                        type="number"
+                        min={min}
+                        max={max}
+                        step={1}
+                        disabled={saving}
+                        value={coordInputs[field]}
+                        aria-label={`${t('exp.boxCoords')} ${label}`}
+                        onFocus={() => {
+                          editingCoordFieldRef.current = field;
+                          if (!coordSnapshotRef.current) {
+                            coordSnapshotRef.current = draftAnnsRef.current;
+                          }
+                        }}
+                        onChange={(e) => handleCoordChange(field, e.target.value)}
+                        onBlur={() => commitCoordField(field)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitCoordField(field);
+                          }
+                        }}
+                        className="input h-[24px] w-full min-w-0 px-1.5 text-[11.5px] font-mono tabular-nums"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  {t('exp.boxKeyboardHint')}
+                </p>
+              </div>
+            )}
+
             {draftAnns.length === 0 ? (
               <p className="text-[12px] text-[var(--text-muted)]">{t('exp.noAnnotations')}</p>
             ) : (
@@ -2026,44 +2396,79 @@ function ImageDetailModal({
                 {draftAnns.map((ann, idx) => {
                   const cat = dataset.categories.find((c) => c.id === ann.category_id);
                   const isSelected = selectedAnnId === ann.id;
+                  const bw = Math.round(Math.max(0, ann.bbox.width));
+                  const bh = Math.round(Math.max(0, ann.bbox.height));
+                  const rawPct =
+                    ((Math.max(0, ann.bbox.width) * Math.max(0, ann.bbox.height)) /
+                      Math.max(1, imgW * imgH)) *
+                    100;
+                  const areaPct = rawPct === 0 ? '0' : rawPct < 1 ? '<1' : String(Math.round(rawPct));
+                  const dimsSummary = `${bw}×${bh} px · ${areaPct}%`;
                   return (
                     <li
                       key={ann.id ?? idx}
-                      onClick={() => setSelectedAnnId(ann.id)}
-                      className={`flex flex-col gap-1.5 px-2 py-1.5 bg-[var(--bg-subtle)] border rounded-[4px] min-w-0 cursor-pointer transition-colors ${
+                      className={`flex flex-col gap-1.5 p-1.5 bg-[var(--bg-subtle)] border rounded-[4px] min-w-0 transition-colors ${
                         isSelected
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                           : 'border-[var(--border)] hover:border-[var(--border-strong)]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          <span
-                            className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                            style={{ backgroundColor: cat?.color || '#e8833a' }}
-                          />
-                          <select
-                            value={ann.category_id}
-                            aria-label={t('exp.changeClass')}
-                            disabled={saving}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              const nextCatId = Number(e.target.value);
-                              if (nextCatId === ann.category_id) return;
-                              const nextAnns = draftAnns.map((a) =>
-                                a.id === ann.id ? { ...a, category_id: nextCatId } : a,
-                              );
-                              persistAnnotations(nextAnns);
-                            }}
-                            className="input h-[24px] text-[11.5px] py-0 px-1.5 min-w-0 flex-1"
-                          >
-                            {dataset.categories.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedAnnId(ann.id)}
+                        className="w-full min-w-0 flex flex-col gap-0.5 px-1.5 py-1 rounded-[3px] text-left cursor-pointer hover:bg-[var(--surface)]/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                      >
+                        <span className="w-full flex items-center justify-between gap-1.5 min-w-0">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                              style={{ backgroundColor: cat?.color || '#e8833a' }}
+                            />
+                            <span className="text-[11.5px] font-medium text-[var(--text)] truncate">
+                              {cat?.name ?? `#${ann.category_id}`}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            <span className="px-1 py-0.2 rounded-[2px] border border-[var(--border)] bg-[var(--surface)] text-[9.5px] font-mono text-[var(--text-muted)]">
+                              {getAnnotationBadge(ann)}
+                            </span>
+                            {ann.is_draft && (
+                              <span className="px-1 py-0.2 rounded-[2px] border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[9.5px] font-mono text-[var(--accent-text-soft)]">
+                                {t('exp.draftBadge')}
+                                {typeof ann.confidence === 'number'
+                                  ? ` ${Math.round(ann.confidence * 100)}%`
+                                  : ''}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="text-[10.5px] font-mono tabular-nums text-[var(--text-secondary)]">
+                          {dimsSummary}
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <select
+                          value={ann.category_id}
+                          aria-label={t('exp.changeClass')}
+                          disabled={saving}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const nextCatId = Number(e.target.value);
+                            if (nextCatId === ann.category_id) return;
+                            const nextAnns = draftAnns.map((a) =>
+                              a.id === ann.id ? { ...a, category_id: nextCatId } : a,
+                            );
+                            persistAnnotations(nextAnns);
+                          }}
+                          className="input h-[24px] text-[11.5px] py-0 px-1.5 min-w-0 flex-1"
+                        >
+                          {dataset.categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
                         <div className="flex items-center gap-1 shrink-0">
                           {ann.is_draft && (
                             <button
@@ -2102,24 +2507,6 @@ function ImageDetailModal({
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-1.5 min-w-0">
-                        <div className="flex items-center gap-1 min-w-0">
-                          <span className="px-1 py-0.2 rounded-[2px] border border-[var(--border)] bg-[var(--surface)] text-[9.5px] font-mono text-[var(--text-muted)]">
-                            {getAnnotationBadge(ann)}
-                          </span>
-                          {ann.is_draft && (
-                            <span className="px-1 py-0.2 rounded-[2px] border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[9.5px] font-mono text-[var(--accent-text-soft)]">
-                              {t('exp.draftBadge')}
-                              {typeof ann.confidence === 'number'
-                                ? ` ${Math.round(ann.confidence * 100)}%`
-                                : ''}
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10.5px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
-                          [{ann.bbox.x.toFixed(0)}, {ann.bbox.y.toFixed(0)}, {ann.bbox.width.toFixed(0)}, {ann.bbox.height.toFixed(0)}]
-                        </span>
-                      </div>
                     </li>
                   );
                 })}
@@ -2127,7 +2514,6 @@ function ImageDetailModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

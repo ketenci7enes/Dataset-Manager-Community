@@ -69,13 +69,15 @@ export default function LanguageSwitcher({
                 setLang(l.value as Lang);
                 setOpen(false);
               }}
-              className={`w-full flex items-center justify-between gap-2 px-2.5 h-[28px] text-[12.5px] text-left transition-colors ${
+              className={`w-full flex items-center justify-between gap-2 px-2.5 h-[28px] text-[12.5px] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset ${
                 l.value === lang
                   ? 'bg-[var(--surface-hover)] text-[var(--text)] font-medium'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]'
               }`}
             >
-              <span className="flex-1 truncate">{l.label}</span>
+              <span className="flex-1 truncate" lang={l.value === 'zh' ? 'zh-CN' : l.value}>
+                {l.label}
+              </span>
               {l.value === lang && (
                 <Check size={15} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
               )}

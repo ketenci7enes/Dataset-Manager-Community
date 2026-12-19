@@ -46,6 +46,7 @@ interface DatasetContextType {
   setQualityTab: Dispatch<SetStateAction<QualityTab>>;
   scanWorkspace: (path: string, options?: ScanOptions) => Promise<void>;
   clearDataset: () => void;
+  removeImages: (imageIds: number[]) => void;
   setDataset: (ds: UnifiedDataset | null) => void;
 }
 
@@ -198,6 +199,43 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     setProgress(null);
   }, [setDataset]);
 
+  const removeImages = useCallback((imageIds: number[]) => {
+    if (imageIds.length === 0) return;
+    const prev = datasetRef.current;
+    if (!prev) return;
+    const idSet = new Set(imageIds);
+    const nextImages = prev.images.filter((img) => !idSet.has(img.id));
+    if (nextImages.length === prev.images.length) return;
+    const catNames = new Map<number, string>();
+    for (const cat of prev.categories) {
+      catNames.set(cat.id, cat.name);
+    }
+    const classDistribution: Record<string, number> = {};
+    let totalAnnotations = 0;
+    for (const img of nextImages) {
+      totalAnnotations += img.annotations.length;
+      for (const ann of img.annotations) {
+        const name = catNames.get(ann.category_id);
+        if (name) {
+          classDistribution[name] = (classDistribution[name] ?? 0) + 1;
+        }
+      }
+    }
+    const nextDs: UnifiedDataset = {
+      ...prev,
+      images: nextImages,
+      info: {
+        ...prev.info,
+        total_images: nextImages.length,
+        total_annotations: totalAnnotations,
+        class_distribution: classDistribution,
+      },
+    };
+    datasetRef.current = nextDs;
+    setDatasetState(nextDs);
+    setQualityReport((qr) => (qr ? pruneQualityReport(qr, nextDs) : null));
+  }, []);
+
   const images = useMemo(() => dataset?.images ?? [], [dataset]);
 
   const stats: DatasetStats = useMemo(() => {
@@ -232,6 +270,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       setQualityTab,
       scanWorkspace,
       clearDataset,
+      removeImages,
       setDataset,
     }}>
       {children}

@@ -5,6 +5,8 @@ import { useDataset } from '../hooks/useDataset';
 import { useOperationStatus } from '../hooks/useOperationStatus';
 import { useI18n } from '../i18n';
 import { OperationResult } from '../types/dataset';
+import { OutputResultActions } from '../components/OutputResultActions';
+import ErrorBanner from '../components/ErrorBanner';
 
 const RATIO_PRESETS = [
   { label: '80/10/10', v: { train: 0.8, val: 0.1, test: 0.1 } },
@@ -55,7 +57,9 @@ export default function Splitter() {
     );
     setSplitting(true);
     setResult(null);
-    startOperation(t('split.splitting'));
+    startOperation(t('split.splitting'), {
+      onCancel: () => { invoke('cancel_active_job').catch(() => {}); },
+    });
     try {
       const res = await invoke<OperationResult>('split_dataset', {
         dataset: null,
@@ -415,35 +419,43 @@ export default function Splitter() {
           </div>
 
           {result && (
-            <div className={`${result.success ? 'result-ok' : 'result-fail'} m-3.5 mt-0 font-mono text-[12px] space-y-2`}>
-              <div className="break-words">{result.message}</div>
-              {result.outputPath && (
-                <div className="text-[11px] break-all selectable">{result.outputPath}</div>
-              )}
-              {result.splitInfo && (
-                <div className="pt-1 border-t border-[var(--border)] space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px] font-mono tabular-nums">
-                    <span className="text-[var(--text-secondary)]">{t('split.actualResult')}</span>
-                    <span>
-                      {t('split.ratio.train')}: {result.splitInfo.trainCount} / {t('split.ratio.val')}:{' '}
-                      {result.splitInfo.valCount} / {t('split.ratio.test')}: {result.splitInfo.testCount}
-                    </span>
-                  </div>
-                  {result.splitInfo.leakagePrevented && (
-                    <div>
-                      <span className="bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 rounded-[4px] px-2 py-0.5 inline-flex items-center gap-1.5 text-[11px]">
-                        <ShieldCheck size={13} strokeWidth={1.75} />
-                        <span>
-                          {t('split.leakageBadge', {
-                            count: result.splitInfo.preservedClusters ?? 0,
-                          })}
-                        </span>
+            result.success ? (
+              <div
+                role="status"
+                className="result-ok m-3.5 mt-0 font-mono text-[12px] space-y-2"
+              >
+                <div className="break-words">{result.message}</div>
+                {result.outputPath && (
+                  <div className="text-[11px] break-all selectable">{result.outputPath}</div>
+                )}
+                <OutputResultActions outputPath={result.outputPath} />
+                {result.splitInfo && (
+                  <div className="pt-1 border-t border-[var(--border)] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] font-mono tabular-nums">
+                      <span className="text-[var(--text-secondary)]">{t('split.actualResult')}</span>
+                      <span>
+                        {t('split.ratio.train')}: {result.splitInfo.trainCount} / {t('split.ratio.val')}:{' '}
+                        {result.splitInfo.valCount} / {t('split.ratio.test')}: {result.splitInfo.testCount}
                       </span>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    {result.splitInfo.leakagePrevented && (
+                      <div>
+                        <span className="bg-[var(--success-soft)] text-[var(--success-text-soft)] border border-[var(--success)]/30 rounded-[4px] px-2 py-0.5 inline-flex items-center gap-1.5 text-[11px]">
+                          <ShieldCheck size={13} strokeWidth={1.75} />
+                          <span>
+                            {t('split.leakageBadge', {
+                              count: result.splitInfo.preservedClusters ?? 0,
+                            })}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <ErrorBanner error={result.message} className="m-3.5 mt-0" />
+            )
           )}
 
           <div className="px-3.5 py-2.5 border-t border-[var(--border)] bg-[var(--bg-subtle)] flex items-center justify-between gap-2">

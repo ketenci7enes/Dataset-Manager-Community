@@ -434,6 +434,14 @@ pub fn parse_huggingface_dataset(root: &Path, files: &[String]) -> Result<Unifie
 }
 
 pub fn write_huggingface_dataset(dataset: &UnifiedDataset, output_dir: &Path) -> Result<()> {
+    write_huggingface_dataset_with_progress(dataset, output_dir, None)
+}
+
+pub fn write_huggingface_dataset_with_progress(
+    dataset: &UnifiedDataset,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<()> {
     let data_dir = output_dir.join("data");
     fs::create_dir_all(&data_dir)?;
 
@@ -480,7 +488,12 @@ pub fn write_huggingface_dataset(dataset: &UnifiedDataset, output_dir: &Path) ->
         ],
     );
 
-    for img in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, img) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+
         image_id_builder.append_value(img.id);
         width_builder.append_value(img.width);
         height_builder.append_value(img.height);
@@ -570,6 +583,10 @@ pub fn write_huggingface_dataset(dataset: &UnifiedDataset, output_dir: &Path) ->
         }
 
         objects_struct_builder.append(true);
+
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing HuggingFace dataset"));
+        }
     }
 
     let schema = Arc::new(Schema::new(vec![

@@ -23,13 +23,20 @@ fn main() {
             commands::undo_last_operation,
             commands::generate_thumbnail,
             commands::generate_thumbnails_batch,
+            commands::get_thumbnail_cache_stats,
+            commands::clear_thumbnail_cache,
             commands::cancel_scan,
+            commands::cancel_active_job,
+            commands::reveal_in_folder,
             commands::check_dataset_health,
             commands::analyze_dataset_quality,
             commands::delete_dataset_image,
             commands::delete_dataset_images,
+            commands::delete_dataset_images_recoverable,
+            commands::restore_deleted_images,
             commands::update_image_annotations,
             commands::approve_image_drafts,
+            commands::create_sample_dataset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

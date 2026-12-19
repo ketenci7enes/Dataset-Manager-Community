@@ -17,6 +17,9 @@
               if (parsed && (parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system')) {
                 mode = parsed.theme;
               }
+              if (parsed && (parsed.uiScale === 90 || parsed.uiScale === 100 || parsed.uiScale === 110 || parsed.uiScale === 125)) {
+                document.documentElement.style.zoom = parsed.uiScale + '%';
+              }
             }
           } catch (e) {}
           var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);

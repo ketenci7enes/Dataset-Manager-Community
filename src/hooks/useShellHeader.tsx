@@ -6,6 +6,7 @@ import { buildWorkspaceInfo, useWorkspace } from './useWorkspace';
 import { useI18n } from '../i18n';
 import { useOperationStatus } from './useOperationStatus';
 import { DetectedFormat, PrepareWorkspaceResult } from '../types/dataset';
+import { formatLocalizedError } from '../utils/errorFormat';
 
 interface ShellHeaderContextValue {
   headerActions: ReactNode;
@@ -29,8 +30,9 @@ export function ShellHeaderProvider({ children }: { children: ReactNode }) {
   // user clicked and nothing happened. Report them in the status log and open
   // the drawer so the reason is visible.
   const reportOpenError = useCallback((target: string, err: unknown) => {
-    const detail = typeof err === 'string' ? err : (err as { message?: string })?.message ?? String(err);
-    pushLog(t('ws.openFailed', { error: target ? `${target} — ${detail}` : detail }), 'error');
+    const { message, detail } = formatLocalizedError(err, t);
+    const summary = detail && detail !== message ? `${message} (${detail})` : message;
+    pushLog(t('ws.openFailed', { error: target ? `${target} — ${summary}` : summary }), 'error');
     setDrawerOpen(true);
   }, [pushLog, setDrawerOpen, t]);
 

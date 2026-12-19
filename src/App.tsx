@@ -11,25 +11,19 @@ import Mixer from './pages/Mixer';
 import Augment from './pages/Augment';
 import Splitter from './pages/Splitter';
 import Settings from './pages/Settings';
-import Sidebar from './components/Sidebar';
+import Sidebar, { SHORTCUT_ROUTES } from './components/Sidebar';
 import TopBar from './components/TopBar';
+import OperationProgressBar from './components/OperationProgressBar';
 import StatusBar from './components/StatusBar';
+import LiveAnnouncer from './components/LiveAnnouncer';
+import UndoToast from './components/UndoToast';
+import EmptyWorkspaceState from './components/EmptyWorkspaceState';
 import { ThemeProvider } from './hooks/useTheme';
 import { WorkspaceProvider, useWorkspace } from './hooks/useWorkspace';
 import { DatasetProvider, useDataset } from './hooks/useDataset';
 import { OperationStatusProvider } from './hooks/useOperationStatus';
 import { ShellHeaderProvider, useShellHeader } from './hooks/useShellHeader';
 import { I18nProvider, useI18n } from './i18n';
-
-const TAB_ROUTES = [
-  '/dashboard',
-  '/explorer',
-  '/converter',
-  '/organizer',
-  '/mixer',
-  '/augment',
-  '/splitter',
-];
 
 function AppShell() {
   const { currentWorkspace } = useWorkspace();
@@ -67,11 +61,16 @@ function AppShell() {
         return;
       }
 
-      if ((hasMod || e.altKey) && !e.shiftKey && e.key >= '1' && e.key <= '7') {
+      if ((hasMod || e.altKey) && !e.shiftKey && e.key >= '1' && e.key <= '9') {
         e.preventDefault();
         const idx = Number(e.key) - 1;
-        if (TAB_ROUTES[idx]) {
-          navigate(TAB_ROUTES[idx]);
+        if (SHORTCUT_ROUTES[idx]) {
+          navigate(SHORTCUT_ROUTES[idx]);
+        }
+      } else if ((hasMod || e.altKey) && !e.shiftKey && e.key === '0') {
+        e.preventDefault();
+        if (SHORTCUT_ROUTES[9]) {
+          navigate(SHORTCUT_ROUTES[9]);
         }
       }
     };
@@ -168,24 +167,42 @@ function AppShell() {
               <Route path="/mixer" element={<Mixer />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/home" element={<Home />} />
-              {currentWorkspace ? (
-                <>
-                  <Route path="/dashboard" element={<Dashboard />} />
-                  <Route path="/explorer" element={<Explorer />} />
-                  <Route path="/converter" element={<Converter />} />
-                  <Route path="/organizer" element={<Organizer />} />
-                  <Route path="/augment" element={<Augment />} />
-                  <Route path="/splitter" element={<Splitter />} />
-                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                </>
-              ) : (
-                <Route path="*" element={<Home />} />
-              )}
+              <Route
+                path="/dashboard"
+                element={currentWorkspace ? <Dashboard /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="/explorer"
+                element={currentWorkspace ? <Explorer /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="/converter"
+                element={currentWorkspace ? <Converter /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="/organizer"
+                element={currentWorkspace ? <Organizer /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="/augment"
+                element={currentWorkspace ? <Augment /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="/splitter"
+                element={currentWorkspace ? <Splitter /> : <EmptyWorkspaceState />}
+              />
+              <Route
+                path="*"
+                element={currentWorkspace ? <Navigate to="/dashboard" replace /> : <Home />}
+              />
             </Routes>
           </main>
         </div>
       </div>
+      <OperationProgressBar />
       <StatusBar />
+      <UndoToast />
+      <LiveAnnouncer />
     </div>
   );
 }

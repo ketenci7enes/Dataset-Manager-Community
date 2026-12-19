@@ -8,3 +8,5 @@ pub mod augment;
 pub mod splitter;
 pub mod quality;
 pub mod types;
+pub mod jobs;
+pub mod errors;

@@ -52,13 +52,13 @@ module.exports = {
         md: '0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.04)',
       },
       borderRadius: {
-        sm: '4px',
-        DEFAULT: '4px',
-        md: '6px',
-        lg: '6px',
-        xl: '6px',
-        '2xl': '6px',
-        '3xl': '6px',
+        sm: '5px',
+        DEFAULT: '6px',
+        md: '8px',
+        lg: '8px',
+        xl: '10px',
+        '2xl': '10px',
+        '3xl': '12px',
       },
       keyframes: {
         'fade-in': {

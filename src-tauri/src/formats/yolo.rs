@@ -14,6 +14,15 @@ use walkdir::WalkDir;
 
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"];
 
+fn has_trash_component(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .map(|s| s.eq_ignore_ascii_case(".dm-trash"))
+            .unwrap_or(false)
+    })
+}
+
 /// Class ids / names indices below this bound are materialised as a dense 0..n range.
 const MAX_DENSE_CLASSES: usize = 10_000;
 
@@ -82,6 +91,7 @@ pub fn parse_yolo_dataset(
 
         let entries: Vec<PathBuf> = WalkDir::new(labels_dir)
             .into_iter()
+            .filter_entry(|e| !has_trash_component(e.path()))
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .filter(|e| {
@@ -260,6 +270,15 @@ pub fn write_yolo_dataset(
     output_dir: &Path,
     options: crate::types::ConvertOptions,
 ) -> Result<()> {
+    write_yolo_dataset_with_progress(dataset, output_dir, options, None)
+}
+
+pub fn write_yolo_dataset_with_progress(
+    dataset: &UnifiedDataset,
+    output_dir: &Path,
+    options: crate::types::ConvertOptions,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<()> {
     let images_dir = output_dir.join("images");
     let labels_dir = output_dir.join("labels");
     fs::create_dir_all(&images_dir)?;
@@ -280,7 +299,12 @@ pub fn write_yolo_dataset(
         .collect();
     fs::write(&classes_file, class_names.join("\n"))?;
 
-    for image in &dataset.images {
+    let total = dataset.images.len();
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+
         let dst_path = unique_path(&images_dir, &image.file_name);
         let clean_src = image.source_path.strip_prefix("file://").unwrap_or(&image.source_path);
         let src_path = Path::new(clean_src);
@@ -310,6 +334,10 @@ pub fn write_yolo_dataset(
             }
         }
         fs::write(&label_path, label_content)?;
+
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Writing YOLO dataset"));
+        }
     }
 
     let task_type = infer_task_type(&dataset.images);
@@ -336,6 +364,7 @@ fn build_image_index(images_dir: &Path) -> (HashMap<String, PathBuf>, Vec<PathBu
     }
     for entry in WalkDir::new(images_dir)
         .into_iter()
+        .filter_entry(|e| !has_trash_component(e.path()))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
     {
@@ -404,6 +433,7 @@ fn find_yaml_candidates(root: &Path, classes_file: Option<&str>) -> Vec<PathBuf>
     for entry in WalkDir::new(root)
         .max_depth(2)
         .into_iter()
+        .filter_entry(|e| !has_trash_component(e.path()))
         .filter_map(|e| e.ok())
     {
         let p = entry.path();
@@ -564,6 +594,7 @@ fn load_class_names(root: &Path, classes_file: Option<&str>) -> Vec<String> {
     for entry in WalkDir::new(root)
         .max_depth(3)
         .into_iter()
+        .filter_entry(|e| !has_trash_component(e.path()))
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
@@ -723,6 +754,7 @@ fn find_image_file(images_dir: &Path, stem: &str) -> Option<PathBuf> {
     WalkDir::new(images_dir)
         .max_depth(3)
         .into_iter()
+        .filter_entry(|e| !has_trash_component(e.path()))
         .filter_map(|e| e.ok())
         .find(|e| {
             e.file_type().is_file()

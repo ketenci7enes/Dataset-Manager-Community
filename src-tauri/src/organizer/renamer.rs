@@ -192,6 +192,17 @@ fn resolve_conflict(path: &Path, strategy: &str, used: &mut HashSet<PathBuf>) ->
 }
 
 pub fn organize_dataset(dataset: UnifiedDataset, config: OrganizeConfig) -> Result<OrganizeResult> {
+    organize_dataset_with_progress(dataset, config, None)
+}
+
+pub fn organize_dataset_with_progress(
+    dataset: UnifiedDataset,
+    config: OrganizeConfig,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<OrganizeResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow!("Operation cancelled"));
+    }
     if dataset.images.is_empty() {
         return Err(anyhow!("Dataset contains no images to organize"));
     }
@@ -199,7 +210,7 @@ pub fn organize_dataset(dataset: UnifiedDataset, config: OrganizeConfig) -> Resu
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     let base_output = Path::new(&dataset.info.path).join(format!("organized_{}", timestamp));
     let output_dir = unique_dir(&base_output);
-    organize_dataset_to_dir(dataset, config, &output_dir)
+    organize_dataset_to_dir_with_progress(dataset, config, &output_dir, on_progress)
 }
 
 pub fn organize_dataset_to_dir(
@@ -207,6 +218,18 @@ pub fn organize_dataset_to_dir(
     config: OrganizeConfig,
     output_dir: &Path,
 ) -> Result<OrganizeResult> {
+    organize_dataset_to_dir_with_progress(dataset, config, output_dir, None)
+}
+
+pub fn organize_dataset_to_dir_with_progress(
+    dataset: UnifiedDataset,
+    config: OrganizeConfig,
+    output_dir: &Path,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<OrganizeResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow!("Operation cancelled"));
+    }
     if dataset.images.is_empty() {
         return Err(anyhow!("Dataset contains no images to organize"));
     }
@@ -228,13 +251,21 @@ pub fn organize_dataset_to_dir(
         }
     }
 
+    let total = dataset.images.len();
+    if let Some(cb) = on_progress {
+        cb(0, total, Some("Organizing files"));
+    }
+
     let mut mappings = Vec::new();
     let mut class_counters: HashMap<u64, usize> = HashMap::new();
     let mut used_image_paths: HashSet<PathBuf> = HashSet::new();
     let mut used_label_paths: HashSet<PathBuf> = HashSet::new();
     let mut skipped_files = 0usize;
 
-    for image in &dataset.images {
+    for (idx, image) in dataset.images.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow!("Operation cancelled"));
+        }
         let primary_class = find_primary_class(image);
         let class_name = dataset
             .categories
@@ -295,6 +326,9 @@ pub fn organize_dataset_to_dir(
             Conflict::Use(path) => path,
             Conflict::Skip => {
                 skipped_files += 1;
+                if let Some(cb) = on_progress {
+                    cb(idx + 1, total, Some("Organizing files"));
+                }
                 continue;
             }
         };
@@ -340,6 +374,9 @@ pub fn organize_dataset_to_dir(
             old_label_path: find_label_file(&image.source_path),
             new_label_path: Some(final_label_path.to_string_lossy().to_string()),
         });
+        if let Some(cb) = on_progress {
+            cb(idx + 1, total, Some("Organizing files"));
+        }
     }
 
     if !config.dry_run {
@@ -352,6 +389,10 @@ pub fn organize_dataset_to_dir(
                 fs::copy(classes_src, output_dir.join("classes.txt"))?;
             }
         }
+    }
+
+    if let Some(cb) = on_progress {
+        cb(total, total, Some("Organization complete"));
     }
 
     Ok(OrganizeResult {

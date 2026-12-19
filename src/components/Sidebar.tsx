@@ -36,7 +36,7 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     labelKey: 'nav.group.inspect',
     items: [
@@ -48,13 +48,17 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: 'nav.group.prepare',
     items: [
       { to: '/converter', key: 'nav.converter', icon: ArrowLeftRight, shortcut: 'Ctrl+3' },
-      { to: '/splitter', key: 'nav.splitter', icon: Split, shortcut: 'Ctrl+7' },
-      { to: '/augment', key: 'nav.augment', icon: SlidersHorizontal, shortcut: 'Ctrl+6' },
-      { to: '/organizer', key: 'nav.organizer', icon: FolderPen, shortcut: 'Ctrl+4' },
-      { to: '/mixer', key: 'nav.mixer', icon: Merge, shortcut: 'Ctrl+5' },
+      { to: '/splitter', key: 'nav.splitter', icon: Split, shortcut: 'Ctrl+4' },
+      { to: '/augment', key: 'nav.augment', icon: SlidersHorizontal, shortcut: 'Ctrl+5' },
+      { to: '/organizer', key: 'nav.organizer', icon: FolderPen, shortcut: 'Ctrl+6' },
+      { to: '/mixer', key: 'nav.mixer', icon: Merge, shortcut: 'Ctrl+7' },
     ],
   },
 ];
+
+export const SHORTCUT_ROUTES: string[] = NAV_GROUPS.flatMap((group) =>
+  group.items.map((item) => item.to),
+);
 
 function readInitialCollapsed(): boolean {
   try {
@@ -171,7 +175,7 @@ export default function Sidebar() {
         )}
       </div>
 
-      <nav aria-label="Main navigation" className="flex-1 overflow-y-auto py-2 px-1.5 space-y-3">
+      <nav aria-label={t('nav.mainNavigation')} className="flex-1 overflow-y-auto py-2 px-1.5 space-y-3">
         {NAV_GROUPS.map((group) => (
           <div key={group.labelKey}>
             {!collapsed && (
@@ -192,7 +196,7 @@ export default function Sidebar() {
                     aria-current={isActive ? 'page' : undefined}
                     className={`relative w-full h-[30px] ${
                       collapsed ? 'justify-center px-0' : 'px-2.5'
-                    } rounded-[4px] flex items-center gap-2.5 text-[13px] transition-colors ${
+                    } rounded-[4px] flex items-center gap-2.5 text-[13px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                       isActive
                         ? 'bg-[var(--surface-hover)] text-[var(--text)] font-medium'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]'

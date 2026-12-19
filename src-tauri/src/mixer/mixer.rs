@@ -15,12 +15,23 @@ pub struct MixResult {
 }
 
 pub fn mix_datasets(sources: Vec<MixSource>, config: MixConfig) -> Result<MixResult> {
+    mix_datasets_with_progress(sources, config, None)
+}
+
+pub fn mix_datasets_with_progress(
+    sources: Vec<MixSource>,
+    config: MixConfig,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<MixResult> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow::anyhow!("Operation cancelled"));
+    }
     if sources.is_empty() {
         return Err(anyhow::anyhow!("No source datasets provided"));
     }
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     let output_dir = Path::new(&sources[0].path).join(format!("mixed_{}", timestamp));
-    mix_datasets_to_dir(sources, config, &output_dir, Some(42))
+    mix_datasets_to_dir_with_progress(sources, config, &output_dir, Some(42), on_progress)
 }
 
 pub fn mix_datasets_to_dir(
@@ -29,7 +40,17 @@ pub fn mix_datasets_to_dir(
     output_dir: &Path,
     seed: Option<u64>,
 ) -> Result<MixResult> {
-    mix_datasets_detailed(sources, config, output_dir, seed).map(|(res, _)| res)
+    mix_datasets_to_dir_with_progress(sources, config, output_dir, seed, None)
+}
+
+pub fn mix_datasets_to_dir_with_progress(
+    sources: Vec<MixSource>,
+    config: MixConfig,
+    output_dir: &Path,
+    seed: Option<u64>,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<MixResult> {
+    mix_datasets_detailed_with_progress(sources, config, output_dir, seed, on_progress).map(|(res, _)| res)
 }
 
 pub(crate) fn mix_datasets_detailed(
@@ -38,6 +59,19 @@ pub(crate) fn mix_datasets_detailed(
     output_dir: &Path,
     seed: Option<u64>,
 ) -> Result<(MixResult, usize)> {
+    mix_datasets_detailed_with_progress(sources, config, output_dir, seed, None)
+}
+
+pub(crate) fn mix_datasets_detailed_with_progress(
+    sources: Vec<MixSource>,
+    config: MixConfig,
+    output_dir: &Path,
+    seed: Option<u64>,
+    on_progress: Option<crate::jobs::ProgressCallback<'_>>,
+) -> Result<(MixResult, usize)> {
+    if crate::jobs::is_job_cancelled() {
+        return Err(anyhow::anyhow!("Operation cancelled"));
+    }
     if sources.is_empty() {
         return Err(anyhow::anyhow!("No source datasets provided"));
     }
@@ -47,7 +81,13 @@ pub(crate) fn mix_datasets_detailed(
     let mut category_id_counter = 0u64;
     let mut total_input_images = 0usize;
 
-    for source in &sources {
+    for (idx, source) in sources.iter().enumerate() {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
+        if let Some(cb) = on_progress {
+            cb(idx, 0, Some("Scanning sources"));
+        }
         let dataset = scanner::scan_workspace(Path::new(&source.path), Some(ScanOptions::default()))?;
         total_input_images += dataset.images.len();
         for cat in &dataset.categories {
@@ -76,6 +116,9 @@ pub(crate) fn mix_datasets_detailed(
     let mut merged_images: Vec<UnifiedImage> = Vec::new();
 
     for (source, dataset) in sources.iter().zip(scanned_sources.into_iter()) {
+        if crate::jobs::is_job_cancelled() {
+            return Err(anyhow::anyhow!("Operation cancelled"));
+        }
         let mut source_cat_map: HashMap<u64, u64> = HashMap::new();
         for cat in &dataset.categories {
             if let Some(unified_cat) = category_map.get(&cat.name) {
@@ -85,6 +128,9 @@ pub(crate) fn mix_datasets_detailed(
 
         let mut mapped_images = Vec::with_capacity(dataset.images.len());
         for mut image in dataset.images {
+            if crate::jobs::is_job_cancelled() {
+                return Err(anyhow::anyhow!("Operation cancelled"));
+            }
             for ann in &mut image.annotations {
                 if let Some(&new_cat_id) = source_cat_map.get(&ann.category_id) {
                     ann.category_id = new_cat_id;
@@ -138,11 +184,12 @@ pub(crate) fn mix_datasets_detailed(
         output_dir: None,
         export_zip: None,
     };
-    crate::converter::pipeline::convert_dataset(
+    crate::converter::pipeline::convert_dataset_with_progress(
         combined,
         config.output_format,
         output_dir.to_string_lossy().to_string(),
         convert_options,
+        on_progress,
     )?;
 
     Ok((
