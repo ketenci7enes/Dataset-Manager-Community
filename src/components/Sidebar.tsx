@@ -92,7 +92,7 @@ export default function Sidebar({ batches }: { batches: number }) {
         {!collapsed && (
           <button className="brand" onClick={() => navigate('/home')}>
             <Layers3 size={15} />
-            Dataset Manager
+            Visor
           </button>
         )}
         <button className="icon-btn" onClick={toggleCollapsed} title={collapseLabel} aria-label={collapseLabel}>

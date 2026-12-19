@@ -1,10 +1,10 @@
 [package]
 name = "dataset-manager"
-version = "0.1.0"
+version = "1.0.0"
 description = "A Tauri-powered React app for managing datasets"
-authors = ["Your Name <you@example.com>"]
+authors = ["Enes Ketenci <enesketenci3@gmail.com>"]
 license = "MIT OR Apache-2.0"
-repository = ""
+repository = "https://github.com/ketenci7enes/Dataset-Manager-Community"
 edition = "2021"
 default-run = "dataset-manager"
 

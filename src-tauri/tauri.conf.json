@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "dataset-manager",
-  "version": "0.1.0",
-  "identifier": "com.enesk.dataset-manager",
+  "productName": "Visor Community",
+  "version": "1.0.0",
+  "identifier": "com.enesk.visor-community",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Dataset Manager",
+        "title": "Visor Community",
         "width": 1200,
         "height": 800,
         "minWidth": 960,
@@ -45,15 +45,15 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "createUpdaterArtifacts": false,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.ico"
     ]
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE5MjE5REY5RDdBQzRBQTgKUldTb1NxelgrWjBoR2JQRUJyd0c3YXVBSysrVnMzOXFzWE11K1BEa3pKR1RTSUI4cFdIVkdlLzYK",
       "endpoints": [
         "https://github.com/ketenci7enes/Dataset-Manager-Community/releases/latest/download/latest.json"
       ]

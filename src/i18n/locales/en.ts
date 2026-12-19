@@ -1,5 +1,5 @@
 const en: Record<string, string> = {
-  'app.title': 'Dataset Manager',
+  'app.title': 'Visor Community',
   'nav.dashboard': 'Dashboard',
   'nav.explorer': 'Explorer',
   'nav.converter': 'Converter',

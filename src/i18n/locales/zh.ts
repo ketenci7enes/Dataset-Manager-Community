@@ -1,5 +1,5 @@
 const zh: Record<string, string> = {
-  'app.title': '数据集管理器',
+  'app.title': 'Visor Community',
   'nav.dashboard': '仪表盘',
   'nav.explorer': '浏览器',
   'nav.converter': '转换器',

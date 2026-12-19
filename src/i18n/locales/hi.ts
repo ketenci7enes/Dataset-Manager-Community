@@ -1,5 +1,5 @@
 const hi: Record<string, string> = {
-  'app.title': 'डेटासेट मैनेजर',
+  'app.title': 'Visor Community',
   'nav.dashboard': 'डैशबोर्ड',
   'nav.explorer': 'एक्सप्लोरर',
   'nav.converter': 'कन्वर्टर',
